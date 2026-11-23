@@ -52,6 +52,8 @@ export interface SeatView {
   deckCount: number;
   playsLeft: number;
   graveyard: number[];
+  /** Each graveyard card's rarity for this seat, in graveyard order ("" for common); absent when all are common. */
+  graveRarity?: (Rarity | "")[];
   /** The deck leader's rank this duel, 1 to 10: earned by destroying enemy monsters, it makes a Destiny Draw likelier (only possible at half LP or less). */
   rank: number;
 }

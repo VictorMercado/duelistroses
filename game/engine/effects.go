@@ -113,8 +113,10 @@ func (g *Game) canActivate(c *Card) error {
 	if e == nil {
 		return RuleError("That card has no effect yet")
 	}
-	if e.Op != "equip" && e.Op != "imitation" && e.Op != "morph" && g.anyAura("noSpells") {
-		return RuleError("Spell and ritual cards have no effect while Temple of Skulls guards the field")
+	if e.Op != "equip" && e.Op != "imitation" && e.Op != "morph" {
+		if guards := g.auras("noSpells"); len(guards) > 0 {
+			return RuleError("Spell and ritual cards have no effect while " + guards[0].src.Def.Name + " guards the field")
+		}
 	}
 	switch e.Op {
 	case "equip", "imitation", "morph":

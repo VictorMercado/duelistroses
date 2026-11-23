@@ -49,7 +49,7 @@ const BLANK = ASSET_URL + '/textures/blank_mask.png';
  */
 export function cardArt(num: number) {
   const def = cards.get(num);
-  if (!def) return { art: HIDDEN_ART, artFull: HIDDEN_ART, fallback: HIDDEN_ART, template: ASSET_URL + '/textures/normalTemplate.png', attribute: BLANK, mask: undefined as string | undefined };
+  if (!def) return { art: HIDDEN_ART, artFull: HIDDEN_ART, fallback: HIDDEN_ART, template: ASSET_URL + '/textures/normalTemplate.png', templateSmall: ASSET_URL + '/textures/normalTemplate.png', attribute: BLANK, mask: undefined as string | undefined };
   // The server decides each card's frame (normal, effect, fusion, ritual, spell, trap, or one of the card's own).
   const url = (file?: string) => (file ? `${ASSET_URL}/${file}` : undefined);
   const full = url(def.art) ?? url(def.image) ?? HIDDEN_ART;
@@ -59,6 +59,8 @@ export function cardArt(num: number) {
     /** Drawn if the art cannot be loaded: the original PNG, then the card back. */
     fallback: url(def.image) ?? HIDDEN_ART,
     template: `${ASSET_URL}/${def.template ?? 'textures/normalTemplate.png'}`,
+    /** The frame for the DOM's small card tiles: the small WebP copy, else the full PNG. */
+    templateSmall: `${ASSET_URL}/${def.templateSmall ?? def.template ?? 'textures/normalTemplate.png'}`,
     attribute: def.attributeIcon ? `${ASSET_URL}/${def.attributeIcon}` : BLANK,
     mask: def.mask ? `${ASSET_URL}/${def.mask}` : undefined,
   };

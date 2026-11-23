@@ -148,3 +148,26 @@ func TestAdminSetRarity(t *testing.T) {
 		t.Fatal("an unknown rarity is refused")
 	}
 }
+
+func TestGraveyardShowsItsOwnersRarity(t *testing.T) {
+	g := collecting(duel(t))
+	g.Seats[1].RarityBase[2] = 30 // secret for seat 1 only
+	g.Seats[1].Unlocked = map[int]string{3: RarityCosmic}
+	g.Seats[0].Graveyard = []int{2}
+	g.Seats[1].Graveyard = []int{1, 2, 3}
+
+	v := g.ViewFor(0)
+	if v.Seats[0].GraveRarity != nil {
+		t.Fatalf("an all-common graveyard sends no rarities, got %v", v.Seats[0].GraveRarity)
+	}
+	want := []string{"", RaritySecret, RarityCosmic}
+	got := v.Seats[1].GraveRarity
+	if len(got) != len(want) {
+		t.Fatalf("grave rarities %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("grave rarities %v, want %v", got, want)
+		}
+	}
+}

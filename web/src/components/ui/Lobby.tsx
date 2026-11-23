@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { playSfx } from "@/game/sfx";
-import { useMenuStore } from "@/stores/menuStore";
+import { useMenuStore, type LobbyTab } from "@/stores/menuStore";
+import MenuTabs from "./MenuTabs";
 import { useSessionStore, type BotStyle } from "@/stores/sessionStore";
 import { useGameStore } from "@/stores/gameStore";
 import { useUIStore } from "@/stores/uiStore";
@@ -165,19 +166,6 @@ function ModelPicker({ models, current }: { models: LlmModel[]; current: LlmMode
   );
 }
 
-/** On phones and tablets the lobby is split into these tabs, in the settings gear's row. */
-const TABS = [
-  { id: "start", label: "Start" },
-  { id: "live", label: "Live" },
-  { id: "friends", label: "Friends" },
-] as const;
-type Tab = (typeof TABS)[number]["id"];
-/** Tabs beside them that leave the lobby for another menu screen (signed in only). */
-const SCREEN_TABS = [
-  { screen: "decks", label: "Decks" },
-  { screen: "maps", label: "Maps" },
-] as const;
-
 // Stacked on phones (the page scrolls); side by side, each scrolling on its own, on large screens.
 const panel = "pointer-events-auto flex shrink-0 flex-col gap-4  border border-white/15 bg-black/75 p-4 sm:p-5 md:backdrop-blur lg:max-h-full lg:overflow-y-auto";
 /**
@@ -317,7 +305,6 @@ export default function Lobby() {
   const setBackdrop = useMenuStore((s) => s.setBackdrop);
   const status = useGameStore((s) => s.status);
   const setScreen = useMenuStore((s) => s.setScreen);
-  const showProfile = useMenuStore((s) => s.showProfile);
   const { notice, setNotice } = useMenuStore();
   const [decks, setDecks] = useState<DeckSummary[]>([]);
   // The card catalog names each deck's main monster type in the picker.
@@ -396,6 +383,13 @@ export default function Lobby() {
     if (deck) preloadCards([deck.leaderNum, ...deck.cards].filter((n) => n >= 0));
   }, [decks, deckId]);
 
+  // The chosen deck's leader stands in the middle of the board behind the menu (none for a random deck).
+  const setBackdropLeader = useMenuStore((s) => s.setBackdropLeader);
+  useEffect(() => {
+    const leader = decks.find((d) => d.id === deckId)?.leaderNum;
+    setBackdropLeader(token && catalogReady && leader !== undefined && leader >= 0 ? leader : null);
+  }, [token, catalogReady, decks, deckId, setBackdropLeader]);
+
   // The board behind the menu shows the chosen map; plain ground when the map is random or generated.
   useEffect(() => {
     if (!token) { setBackdrop(null); return; } // signed out: plain ground
@@ -422,6 +416,8 @@ export default function Lobby() {
 
   // The battle whose models are being chosen, if any.
   const [battle, setBattle] = useState<Setup | null>(null);
+  // The game modes section of the start panel, folded under its title.
+  const [modesOpen, setModesOpen] = useState(false);
 
   const start = async (setup: Setup, seats?: string[]) => {
     if (!token) return;
@@ -450,40 +446,24 @@ export default function Lobby() {
     }
   };
 
+  // Each deck is named by the monster type it leans on ("Dragon"); decks sharing a type add their name.
+  const deckLabels = useMemo(() => {
+    const type = (deck: DeckSummary) => (catalogReady ? mainMonsterType(deck.cards) : undefined) ?? deck.name;
+    const counts = new Map<string, number>();
+    for (const deck of decks) counts.set(type(deck), (counts.get(type(deck)) ?? 0) + 1);
+    return new Map(decks.map((deck) => [deck.id, counts.get(type(deck))! > 1 && type(deck) !== deck.name ? `${type(deck)} · ${deck.name}` : type(deck)]));
+  }, [decks, catalogReady]);
   const signedIn = !!token && !!user;
   // Phones and tablets show one tab at a time; large screens show every panel.
-  const [tab, setTab] = useState<Tab>("start");
+  const tab = useMenuStore((s) => s.lobbyTab);
   const [profileOpen, setProfileOpen] = useState(false);
   // The settings panel opens over the lobby: the tabs step aside for it.
   const settingsOpen = useUIStore((s) => s.showControlPanel);
-  const shownOn = (...tabs: Tab[]) => (tabs.includes(tab) ? "" : "max-lg:hidden");
+  const shownOn = (...tabs: LobbyTab[]) => (tabs.includes(tab) ? "" : "max-lg:hidden");
   return (
     <div className="absolute inset-0 z-40 flex flex-col gap-3 overflow-y-auto overscroll-contain p-3 pt-[max(3.5rem,calc(env(safe-area-inset-top)+3rem))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] font-mono text-white lg:pointer-events-none lg:flex-row lg:items-start lg:justify-between lg:overflow-hidden">
       {/* Left of the settings gear (App), which keeps the top-right corner. */}
-      <nav
-        className={`pointer-events-auto fixed left-[max(0.75rem,env(safe-area-inset-left))] right-[calc(max(0.5rem,env(safe-area-inset-right))+3.25rem)] top-(--hud-top) z-[70] flex h-9 gap-1 border border-white/20 bg-black/80 p-0.5 text-xs pointer-coarse:h-11 lg:hidden ${settingsOpen ? "hidden" : ""}`}
-        aria-label="Lobby"
-      >
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            onClick={() => setTab(t.id)}
-            aria-current={tab === t.id ? "page" : undefined}
-            className={`flex-1 truncate px-2 font-bold ${tab === t.id ? "bg-yellow-600 text-black" : "text-white/70 hover:text-white"}`}
-          >
-            {t.label}
-          </button>
-        ))}
-        {signedIn && SCREEN_TABS.map((t) => (
-          <button
-            key={t.screen}
-            onClick={() => setScreen(t.screen)}
-            className="flex-1 truncate px-2 font-bold text-white/70 hover:text-white"
-          >
-            {t.label}
-          </button>
-        ))}
-      </nav>
+      <MenuTabs className={`fixed left-[max(0.75rem,env(safe-area-inset-left))] right-[calc(max(0.5rem,env(safe-area-inset-right))+3.25rem)] top-(--hud-top) z-[70] ${settingsOpen ? "hidden" : ""}`} />
       {profileOpen && <ProfileModal onClose={() => setProfileOpen(false)} />}
 
       <section className={`${panel} lg:w-[20rem] xl:w-[26rem] ${shownOn("start")}`}>
@@ -523,37 +503,36 @@ export default function Lobby() {
             ))}
 
             <div className="grid grid-cols-2 gap-2 max-lg:hidden">
-              <button className={ghost} onClick={() => setScreen("decks")}>🃏 Deck builder</button>
-              <button className={ghost} onClick={() => setScreen("maps")}>🗺️ Map editor</button>
-              <button className={ghost} onClick={() => showProfile()}>👤 Profile</button>
+              {/* The tab bar at the top centre has the rest. */}
               {user.admin && <button className={ghost} onClick={() => setScreen("admin")}>🛡️ Admin</button>}
             </div>
 
-            <label className="text-xs text-white/60">Your deck
-              <select className={field} value={deckId} onChange={(e) => setDeckId(e.target.value)}>
-                <option value="">Random starter deck</option>
-                {decks.map((deck) => {
-                  const type = catalogReady ? mainMonsterType(deck.cards) : undefined;
-                  return <option key={deck.id} value={deck.id}>{deck.starter ? "Starter · " : ""}{deck.name}{type && ` · ${type}`} (cost {deck.deckCost})</option>;
-                })}
-              </select>
-            </label>
-            <label className="text-xs text-white/60">Map
-              <select className={field} value={mapId} onChange={(e) => setMapId(e.target.value)}>
-                <option value="">Random map (default or player-made)</option>
-                <option value={GENERATE_MAP}>Generate a new map, mirrored for fairness</option>
-                {(maps ?? []).some((map) => map.preset) && (
-                  <optgroup label="Default maps">
-                    {maps!.filter((map) => map.preset).map((map) => <option key={map.id} value={map.id}>{map.name} ({map.size}×{map.size})</option>)}
-                  </optgroup>
-                )}
-                {(maps ?? []).some((map) => !map.preset) && (
-                  <optgroup label="Player maps">
-                    {maps!.filter((map) => !map.preset).map((map) => <option key={map.id} value={map.id}>{map.name} ({map.size}×{map.size}) by {map.ownerName}</option>)}
-                  </optgroup>
-                )}
-              </select>
-            </label>
+            {/* Deck and map side by side, each named as briefly as it can be. */}
+            <div className="grid grid-cols-2 gap-2">
+              <label className="min-w-0 text-xs text-white/60">Deck
+                <select className={`${field} truncate`} value={deckId} onChange={(e) => setDeckId(e.target.value)}
+                  title={decks.find((d) => d.id === deckId)?.name ?? "Random starter deck"}>
+                  <option value="">Random</option>
+                  {decks.map((deck) => <option key={deck.id} value={deck.id} title={`${deck.name} (cost ${deck.deckCost})`}>{deckLabels.get(deck.id)}</option>)}
+                </select>
+              </label>
+              <label className="min-w-0 text-xs text-white/60">Map
+                <select className={`${field} truncate`} value={mapId} onChange={(e) => setMapId(e.target.value)}>
+                  <option value="">Random</option>
+                  <option value={GENERATE_MAP}>Generate new</option>
+                  {(maps ?? []).some((map) => map.preset) && (
+                    <optgroup label="Default maps">
+                      {maps!.filter((map) => map.preset).map((map) => <option key={map.id} value={map.id} title={`${map.size}×${map.size}`}>{map.name}</option>)}
+                    </optgroup>
+                  )}
+                  {(maps ?? []).some((map) => !map.preset) && (
+                    <optgroup label="Player maps">
+                      {maps!.filter((map) => !map.preset).map((map) => <option key={map.id} value={map.id} title={`${map.size}×${map.size} by ${map.ownerName}`}>{map.name}</option>)}
+                    </optgroup>
+                  )}
+                </select>
+              </label>
+            </div>
 
             {/* One tap into a duel: the deck and map above, against the rule-based bot, balanced. */}
             <button className={`${button} w-full py-3 text-base`} onClick={() => start(SETUPS[0], ["human", "bot:balanced"])}>
@@ -565,57 +544,70 @@ export default function Lobby() {
               <input className={field} placeholder="Room name to join or create" value={joinId} onChange={(e) => setJoinId(e.target.value.replace(/[^A-Za-z0-9_-]/g, ""))} />
               <button className={button} disabled={!joinId} onClick={() => session.connect(joinId)}>Join</button>
             </div>
+
+            {/* The other ways to start a duel, folded away under their title until asked for. */}
+            <div className="border border-yellow-600/50 bg-black/40">
+              <button
+                onClick={() => setModesOpen((open) => !open)}
+                aria-expanded={modesOpen}
+                aria-controls="game-modes"
+                className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left hover:bg-yellow-600/10 pointer-coarse:min-h-11"
+              >
+                <span className="text-lg font-bold text-yellow-300">Game modes</span>
+                <span aria-hidden className={`text-yellow-300 transition-transform duration-200 ${modesOpen ? "rotate-180" : ""}`}>▾</span>
+              </button>
+              {/* Grid rows animate the height from 0 to the content's own. */}
+              <div className={`grid transition-[grid-template-rows] duration-200 ease-out ${modesOpen ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
+                <div id="game-modes" className="min-h-0 overflow-hidden" inert={!modesOpen}>
+                  <div className="flex flex-col gap-3 border-t border-yellow-600/30 p-3">
+                    {llm && <ModelPicker models={models} current={model} />}
+                    {user.admin && <BotStylePicker />}
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1">
+                      {SETUPS.map((setup) => (
+                        <button
+                          key={setup.label}
+                          disabled={setup.llm && !llm}
+                          title={setup.llm && !llm ? "The game server has no Anthropic credentials (set ANTHROPIC_API_KEY)" : ""}
+                          onClick={() => start(setup)}
+                          aria-pressed={setup.battle ? battle === setup : undefined}
+                          // Primary buttons: these start a match.
+                          className={`group flex items-center gap-2 bg-yellow-600 p-3 text-left text-black shadow-md shadow-black/40 hover:bg-yellow-500 active:bg-yellow-400 disabled:opacity-40 disabled:hover:bg-yellow-600 pointer-coarse:min-h-11 ${battle === setup ? "ring-2 ring-white ring-offset-2 ring-offset-black" : ""}`}
+                        >
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-sm font-bold">{setup.label}</span>
+                            <span className="text-[11px] text-black/70">{setup.llm && !llm ? "needs an API key on the server" : setup.llm && model && !setup.battle ? setup.note.replaceAll("Claude", `Claude ${model.label}`) : setup.note}</span>
+                          </span>
+                          <span aria-hidden className="shrink-0 text-xl font-bold leading-none transition-transform group-hover:translate-x-0.5 group-disabled:translate-x-0">→</span>
+                        </button>
+                      ))}
+                    </div>
+                    {battle && llm && (
+                      <BattleSetup
+                        key={battle.label}
+                        setup={battle}
+                        models={models}
+                        initial={model?.id ?? ""}
+                        onStart={(seats) => start(battle, seats)}
+                        onCancel={() => setBattle(null)}
+                      />
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+            {user.admin && (
+              <button
+                onClick={openSandbox}
+                className="border border-fuchsia-400/50 bg-black/50 p-3 text-left hover:border-fuchsia-300 active:border-fuchsia-300 pointer-coarse:min-h-11"
+              >
+                <span className="block text-sm font-bold text-fuchsia-300">🧪 Sandbox</span>
+                <span className="text-[11px] text-white/60">admin only: play both sides, any card, free summons, no clock</span>
+              </button>
+            )}
             {error && <p className="text-sm text-rose-300">{error}</p>}
           </>
         )}
       </section>
-
-      {/* The ways to start a duel, on their own in the middle of the screen. */}
-      {signedIn && (
-        <section className={`${panel} lg:w-[30rem] lg:min-w-0 lg:shrink lg:self-center ${shownOn("start")}`}>
-          <p className="text-lg font-bold text-yellow-300">Game modes</p>
-          {llm && <ModelPicker models={models} current={model} />}
-          {user?.admin && <BotStylePicker />}
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {SETUPS.map((setup) => (
-              <button
-                key={setup.label}
-                disabled={setup.llm && !llm}
-                title={setup.llm && !llm ? "The game server has no Anthropic credentials (set ANTHROPIC_API_KEY)" : ""}
-                onClick={() => start(setup)}
-                aria-pressed={setup.battle ? battle === setup : undefined}
-                // Primary buttons: these start a match.
-                className={`group flex items-center gap-2 bg-yellow-600 p-3 text-left text-black shadow-md shadow-black/40 hover:bg-yellow-500 active:bg-yellow-400 disabled:opacity-40 disabled:hover:bg-yellow-600 pointer-coarse:min-h-11 ${battle === setup ? "ring-2 ring-white ring-offset-2 ring-offset-black" : ""}`}
-              >
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-bold">{setup.label}</span>
-                  <span className="text-[11px] text-black/70">{setup.llm && !llm ? "needs an API key on the server" : setup.llm && model && !setup.battle ? setup.note.replaceAll("Claude", `Claude ${model.label}`) : setup.note}</span>
-                </span>
-                <span aria-hidden className="shrink-0 text-xl font-bold leading-none transition-transform group-hover:translate-x-0.5 group-disabled:translate-x-0">→</span>
-              </button>
-            ))}
-          </div>
-          {user?.admin && (
-            <button
-              onClick={openSandbox}
-              className="border border-fuchsia-400/50 bg-black/50 p-3 text-left hover:border-fuchsia-300 active:border-fuchsia-300"
-            >
-              <span className="block text-sm font-bold text-fuchsia-300">🧪 Sandbox</span>
-              <span className="text-[11px] text-white/60">admin only: play both sides, any card, free summons, no clock</span>
-            </button>
-          )}
-          {battle && llm && (
-            <BattleSetup
-              key={battle.label}
-              setup={battle}
-              models={models}
-              initial={model?.id ?? ""}
-              onStart={(seats) => start(battle, seats)}
-              onCancel={() => setBattle(null)}
-            />
-          )}
-        </section>
-      )}
 
       <section className={`${panel} lg:w-[20rem] xl:w-[26rem] ${shownOn("live", "friends")}`}>
         <div className={shownOn("live")}>

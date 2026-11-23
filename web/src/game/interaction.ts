@@ -350,7 +350,28 @@ function showHand(ctx: Ctx, target: Pos | null, hand = ctx.hand) {
 /** A seat's graveyard, newest first: the order it is shown in. */
 export const graveyardOf = (view: GameView, seat: number): number[] => [...(view.seats[seat]?.graveyard ?? [])].reverse();
 
+/** The rarity of a graveyard card for its owner; `slot` counts from the oldest (0). Undefined for common. */
+export function graveRarity(view: GameView, seat: number | undefined, slot: number | undefined): Rarity | undefined {
+  if (seat === undefined || slot === undefined) return undefined;
+  return view.seats[seat]?.graveRarity?.[slot] || undefined;
+}
+
+/** The preview of the card `index` places from the top of a seat's graveyard (newest first, as graveyardOf lists it). */
+function gravePreview(view: GameView, seat: number, index: number): InteractionState['preview'] {
+  const grave = view.seats[seat]?.graveyard ?? [];
+  const slot = grave.length - 1 - index;
+  if (slot < 0 || slot >= grave.length) return null;
+  return { num: grave[slot], rarity: graveRarity(view, seat, slot) };
+}
+
+/**
+ * Opens a seat's graveyard: by default the one of the seat we see the board
+ * from. A spectator watching through nobody (perspective -1) starts at the
+ * first one with cards in it; Down / Next then steps through every seat's,
+ * since graveyards are public.
+ */
 function openGraveyard(ctx: Ctx, seat = ctx.perspective) {
+  if (seat < 0) seat = Math.max(0, ctx.view.seats.findIndex((s) => s.graveyard.length > 0));
   if (!ctx.view.seats[seat]) { refuse(); return; }
   playSfx('select', 0.4);
   set({ mode: { kind: 'grave', seat, index: 0 } });
@@ -455,13 +476,13 @@ function handle(action: InputAction, device: InputDevice) {
     // Choosing a monster to revive: inspect the one highlighted.
     if (ctx.choosing) {
       const option = ctx.view.pending?.options?.[state.choiceIndex];
-      if (option?.num !== undefined) set({ preview: { num: option.num } });
+      if (option?.num !== undefined) set({ preview: { num: option.num, rarity: graveRarity(ctx.view, option.from, option.slot) } });
       else refuse();
       return;
     }
     if (mode.kind === 'grave') {
-      const num = graveyardOf(ctx.view, mode.seat)[mode.index];
-      if (num !== undefined) set({ preview: { num } });
+      const preview = gravePreview(ctx.view, mode.seat, mode.index);
+      if (preview) set({ preview });
       else refuse();
       return;
     }
@@ -636,8 +657,8 @@ function handle(action: InputAction, device: InputDevice) {
         case 'UP': case 'PREV': otherGraveyard(ctx, mode, -1); return;
         case 'DOWN': case 'NEXT': otherGraveyard(ctx, mode, 1); return;
         case 'CONFIRM': {
-          const num = graveyardOf(ctx.view, mode.seat)[mode.index];
-          if (num !== undefined) set({ preview: { num } });
+          const preview = gravePreview(ctx.view, mode.seat, mode.index);
+          if (preview) set({ preview });
           else refuse();
           return;
         }

@@ -74,6 +74,9 @@ type SeatView struct {
 	DeckCount int   `json:"deckCount"`
 	PlaysLeft int   `json:"playsLeft"`
 	Graveyard []int `json:"graveyard"`
+	// GraveRarity is each graveyard card's rarity for this seat, in the same
+	// order as Graveyard ("" for common); nil when every one is common.
+	GraveRarity []string `json:"graveRarity,omitempty"`
 	// Rank is the deck leader's rank this duel (1 to MaxRank).
 	Rank int `json:"rank"`
 }
@@ -212,12 +215,21 @@ func (g *Game) view(viewer int, all bool) View {
 
 	for _, s := range g.Seats {
 		graveyard := append([]int{}, s.Graveyard...)
+		var graveRarity []string
+		for i, num := range graveyard {
+			if r := shownRarity(g.rarityAt(s, num)); r != "" {
+				if graveRarity == nil {
+					graveRarity = make([]string, len(graveyard))
+				}
+				graveRarity[i] = r
+			}
+		}
 		v.Seats = append(v.Seats, SeatView{
 			Index: s.Index, Team: s.Team, Alive: s.Alive, LP: s.LP, Stars: s.Stars,
 			LeaderX: s.Leader.X, LeaderY: s.Leader.Y, LeaderActed: s.LeaderActed,
 			LeaderNum: leaderNum(s),
 			HandCount: len(s.Hand), DeckCount: len(s.Deck), PlaysLeft: s.PlaysLeft,
-			Graveyard: graveyard, Rank: s.Rank,
+			Graveyard: graveyard, GraveRarity: graveRarity, Rank: s.Rank,
 		})
 	}
 

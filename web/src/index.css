@@ -181,6 +181,91 @@ input, textarea, select, [contenteditable] {
   75% { opacity: 1; transform: scale(1.04); }
   100% { opacity: 0; transform: scale(1.3); filter: blur(6px); }
 }
+/* Rarity on DOM card faces (CardFace): a tinted foil film over the art and,
+   every few seconds, a glint across it. Transform-only so it stays cheap in the hand. */
+.rarity-foil {
+  mix-blend-mode: overlay;
+  opacity: 0.7;
+  background: linear-gradient(125deg, transparent 15%, color-mix(in srgb, var(--rarity) 55%, transparent) 40%, rgba(255, 255, 255, 0.35) 50%, color-mix(in srgb, var(--rarity) 55%, transparent) 60%, transparent 85%);
+}
+.rarity-foil-secret, .rarity-foil-cosmic {
+  background: linear-gradient(125deg, #ff4d4d55, #ffd24d55 20%, #4dff8855 40%, #4dd2ff55 60%, #b84dff55 80%, #ff4dd255);
+}
+.rarity-foil-ultra, .rarity-foil-ultimate { opacity: 0.85; }
+.rarity-foil-cosmic { mix-blend-mode: color-dodge; opacity: 0.6; }
+@keyframes rarity-glint {
+  0%, 70% { transform: translateX(-180%) skewX(-20deg); }
+  100% { transform: translateX(260%) skewX(-20deg); }
+}
+.rarity-glint {
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+  mix-blend-mode: screen;
+  animation: rarity-glint 5s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* "Rarity up!" (RarityCelebration): the whole piece fades in and out over 3.2s. */
+@keyframes rarity-celebration {
+  0% { opacity: 0; }
+  6% { opacity: 1; }
+  85% { opacity: 1; }
+  100% { opacity: 0; }
+}
+.rarity-celebration { animation: rarity-celebration 3.2s ease-out forwards; }
+.rarity-vignette { background: radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--rarity) 22%, transparent) 0%, rgba(0, 0, 0, 0.55) 70%); }
+@keyframes rarity-title {
+  0% { opacity: 0; transform: scale(1.8); filter: blur(6px); }
+  14% { opacity: 1; transform: scale(1); filter: blur(0); }
+  20% { transform: scale(1.06); }
+  26%, 100% { transform: scale(1); }
+}
+.rarity-title {
+  animation: rarity-title 3.2s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  text-shadow: 0 0 10px var(--rarity), 0 0 26px var(--rarity), 0 2px 0 #000;
+}
+@keyframes rarity-card {
+  0% { opacity: 0; transform: translateY(40px) scale(0.5) rotateY(180deg); }
+  22% { opacity: 1; transform: translateY(0) scale(1.1) rotateY(0deg); }
+  30% { transform: scale(1); }
+  100% { transform: scale(1); }
+}
+.rarity-card {
+  animation: rarity-card 3.2s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  box-shadow: 0 0 24px var(--rarity), 0 0 60px color-mix(in srgb, var(--rarity) 50%, transparent);
+}
+/* The white flash as the card lands at its new rarity. */
+@keyframes rarity-burst {
+  0%, 18% { opacity: 0; }
+  24% { opacity: 0.85; }
+  40%, 100% { opacity: 0; }
+}
+.rarity-burst { animation: rarity-burst 3.2s ease-out both; mix-blend-mode: screen; }
+@keyframes rarity-rays {
+  0% { opacity: 0; transform: translate(-50%, -50%) rotate(0deg) scale(0.4); }
+  22% { opacity: 0.9; transform: translate(-50%, -50%) rotate(25deg) scale(1); }
+  100% { opacity: 0.6; transform: translate(-50%, -50%) rotate(80deg) scale(1.05); }
+}
+.rarity-rays {
+  animation: rarity-rays 3.2s ease-out both;
+  background: repeating-conic-gradient(from 0deg, color-mix(in srgb, var(--rarity) 70%, transparent) 0deg 7deg, transparent 7deg 22deg);
+  mask-image: radial-gradient(circle, #000 18%, transparent 68%);
+  -webkit-mask-image: radial-gradient(circle, #000 18%, transparent 68%);
+}
+@keyframes rarity-spark {
+  0%, 20% { opacity: 0; transform: rotate(var(--angle)) translateY(0) scale(0.3); }
+  26% { opacity: 1; }
+  70% { opacity: 1; transform: rotate(var(--angle)) translateY(calc(-1 * var(--distance))) scale(1); }
+  100% { opacity: 0; transform: rotate(var(--angle)) translateY(calc(-1.15 * var(--distance))) scale(0.4); }
+}
+.rarity-spark {
+  animation: rarity-spark 2.4s cubic-bezier(0.15, 0.7, 0.3, 1) both;
+  text-shadow: 0 0 6px var(--rarity), 0 0 14px var(--rarity);
+}
+@keyframes rarity-name {
+  0%, 24% { opacity: 0; transform: translateY(10px); }
+  34%, 100% { opacity: 1; transform: translateY(0); }
+}
+.rarity-name { animation: rarity-name 3.2s ease-out both; }
 @keyframes lp-hit-fade { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
   .lp-hit { animation-name: lp-hit-fade; }
@@ -188,6 +273,9 @@ input, textarea, select, [contenteditable] {
   .activation-flash, .destroyed-flash, .cast-flash { animation-name: lp-hit-fade; }
   .cast-title { animation: none; letter-spacing: 0.2em; }
   .cast-shine, .cast-sparkle { display: none; }
+  .rarity-glint, .rarity-rays, .rarity-spark, .rarity-burst { display: none; }
+  .rarity-celebration { animation-name: lp-hit-fade; }
+  .rarity-title, .rarity-card, .rarity-name { animation: none; }
   .exodia-title, .exodia-subtitle, .exodia-obliterate, .exodia-vignette { animation-name: lp-hit-fade; opacity: 1; }
   .exodia-whiteout { display: none; }
   .cast-glow { animation: none; box-shadow: 0 0 28px var(--cast); }

@@ -24,6 +24,7 @@ import ActivationFlash from "@/components/ui/ActivationFlash";
 import CardPreview from "@/components/ui/CardPreview";
 import { useMenuStore } from "@/stores/menuStore";
 import DestinyBanner from "@/components/ui/DestinyBanner";
+import RarityCelebration from "@/components/ui/RarityCelebration";
 import { ActionBar, AdminPanel, ThinkingPanel, ChoiceDialog, EventLog, FocusPortals, GameOver, GraveyardView, HandView, PausedOverlay, TilePreview, TurnRow } from "@/components/ui/GameOverlays";
 import { BaseHolographicMaterial } from "@/shaders/BaseHolographic";
 import { GodRaysMaterial } from "@/shaders/GodRays";
@@ -92,6 +93,10 @@ const POLAR_FLAT = 90 * DEG;
 // the action bar below, and a little at the sides. In CSS pixels.
 // Phones stack the action bar in two rows.
 const marginFor = (width: number) => ({ top: width < 640 ? 88 : 92, bottom: width < 640 ? 84 : 60, side: 6 });
+// Phones and tablets (below Tailwind's lg) in the menu: the lobby's panel covers the top
+// of the screen, so the board rests at the bottom, this far (CSS px) above the edge.
+const MENU_BOTTOM_MARGIN = 16;
+const LG = 1024;
 // How far a pinch can bring the fixed camera in, as a share of the fitted distance.
 const MIN_ZOOM = 0.35;
 
@@ -101,8 +106,8 @@ const MIN_ZOOM = 0.35;
  * Seen at an angle the near edge looks bigger than the far one, so aiming at the
  * board's middle would leave it off-centre; the aim is shifted to even it out.
  */
-function fitCamera(size: number, width: number, height: number, polar = POLAR) {
-  const MARGIN = marginFor(width);
+function fitCamera(size: number, width: number, height: number, polar = POLAR, anchorBottom = false) {
+  const MARGIN = anchorBottom ? { ...marginFor(width), bottom: MENU_BOTTOM_MARGIN } : marginFor(width);
   const aspect = width / Math.max(1, height);
   // Where the board may reach, in normalised screen units (-1..1).
   const top = 1 - (2 * MARGIN.top) / height;
@@ -147,6 +152,17 @@ function fitCamera(size: number, width: number, height: number, polar = POLAR) {
     const spill = Math.max(0, centred.high - top) - Math.max(0, bottom - centred.low);
     aim += spill / Math.max(perUnit, 1e-3) * 0.8;
   }
+  // Rest the board on the bottom of the band instead (a raised aim lowers it on screen).
+  if (anchorBottom) {
+    for (let i = 0; i < 40; i++) {
+      // Lower on screen is nearer the camera, so keep refitting the size too.
+      const fitted = extents(distance, aim);
+      distance *= Math.max((fitted.high - fitted.low) / (top - bottom), fitted.wide / side);
+      const e = extents(distance, aim);
+      const perUnit = (e.high - e.low) / (2 * half);
+      aim += (e.low - bottom) / Math.max(perUnit, 1e-3) * 0.8;
+    }
+  }
   return { distance, aim };
 }
 
@@ -173,7 +189,7 @@ function Camera() {
 
   // The board fills whatever screen it is on, big monitor or portrait phone;
   // landscape phones stay close and pan instead.
-  const fit = fitCamera(size, width, height, polar);
+  const fit = fitCamera(size, width, height, polar, !playing && width < LG);
   const distance = isMobileLandscape ? size + 4 : fit.distance;
   const aim = isMobileLandscape || free ? 0 : fit.aim;
 
@@ -264,9 +280,9 @@ export default function App() {
   const role = useGameStore(selectRole);
   const audio = useGameAudio();
   useWakeLock(role === "display");
-  // Settings belong to the start page and the duel: the deck builder, map editor and
-  // other menu screens have no gear (and no settings panel left open over them).
-  const settingsHere = status !== "idle" || menuScreen === "lobby";
+  // Every menu screen with the tab bar has settings: the gear in the top-right corner on
+  // phones and tablets, the bar's Settings tab on large screens.
+  const settingsHere = status !== "idle" || menuScreen !== "admin" || showControlPanel;
 
   // Input sources and the interaction machine are wired once for the page.
   useEffect(() => {
@@ -305,6 +321,7 @@ export default function App() {
           <FusionSkip />
           <DestinyBanner />
           <ActivationFlash />
+          <RarityCelebration />
           <PausedOverlay />
           <GameOver onLeave={leave} />
           <DisplayBadge />
@@ -324,6 +341,7 @@ export default function App() {
           <GraveyardView />
           <DestinyBanner />
           <ActivationFlash />
+          <RarityCelebration />
           <CardPreview />
           <TilePreview />
           {/* Read-only: Hand (tap a deck leader to pick whose), Inspect, Graveyard. */}
@@ -348,6 +366,7 @@ export default function App() {
           <GraveyardView />
           <DestinyBanner />
           <ActivationFlash />
+          <RarityCelebration />
           <PausedOverlay />
           <GameOver onLeave={leave} />
           <CardPreview />
@@ -356,10 +375,11 @@ export default function App() {
       )}
 
       {/* In a duel on phones and tablets the gear sits under your own HUD panel, and this one
-          only shows to close the open panel. Desktops keep it here, in the top-right corner. */}
+          only shows to close the open panel. Desktops keep it here, in the top-right corner,
+          in a duel; in the menu their tab bar's Settings tab stands in for it. */}
       {settingsHere && <button
         onClick={() => setShowControlPanel(!showControlPanel)}
-        className={`fixed right-[max(0.5rem,env(safe-area-inset-right))] top-(--hud-top) z-[70] ${inGame && !showControlPanel ? "hidden lg:flex" : "flex"} h-9 w-9 items-center justify-center  border border-white/20 bg-black/80 text-sm text-white hover:border-yellow-500 pointer-coarse:h-11 pointer-coarse:w-11`}
+        className={`fixed right-[max(0.5rem,env(safe-area-inset-right))] top-(--hud-top) z-[70] ${inGame && !showControlPanel ? "hidden lg:flex" : "flex"} ${status === "idle" ? "lg:hidden" : ""} h-9 w-9 items-center justify-center  border border-white/20 bg-black/80 text-sm text-white hover:border-yellow-500 pointer-coarse:h-11 pointer-coarse:w-11`}
         title="Settings"
         aria-label="Settings"
       >

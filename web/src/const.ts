@@ -115,17 +115,17 @@ export const CARD_TYPES = [
  * to an enemy deck leader; the server's game/engine/rarity.go decides), and
  * the colour it is named in.
  */
-export const RARITIES: { id: Rarity; name: string; points: number; color: string; }[] = [
-  { id: 'common', name: 'Common', points: 0, color: '#d1d5db' },
-  { id: 'rare', name: 'Rare', points: 10, color: '#7dd3fc' },
-  { id: 'secret', name: 'Secret Rare', points: 30, color: '#f0abfc' },
-  { id: 'ultra', name: 'Ultra Rare', points: 50, color: '#fcd34d' },
-  { id: 'ultimate', name: 'Ultimate Rare', points: 100, color: '#fb923c' },
+export const RARITIES: { id: Rarity; name: string; short: string; points: number; color: string; }[] = [
+  { id: 'common', name: 'Common', short: 'C', points: 0, color: '#d1d5db' },
+  { id: 'rare', name: 'Rare', short: 'R', points: 10, color: '#7dd3fc' },
+  { id: 'secret', name: 'Secret Rare', short: 'SR', points: 30, color: '#f0abfc' },
+  { id: 'ultra', name: 'Ultra Rare', short: 'UR', points: 50, color: '#fcd34d' },
+  { id: 'ultimate', name: 'Ultimate Rare', short: 'UL', points: 100, color: '#fb923c' },
 ];
 
 /** Rarities never earned with points: a player unlocks them some other way. */
-export const UNLOCKED_RARITIES: { id: Rarity; name: string; color: string; }[] = [
-  { id: 'cosmic', name: 'Cosmic Rare', color: '#a5b4fc' },
+export const UNLOCKED_RARITIES: { id: Rarity; name: string; short: string; color: string; }[] = [
+  { id: 'cosmic', name: 'Cosmic Rare', short: 'CR', color: '#a5b4fc' },
 ];
 
 export const rarityInfo = (rarity: Rarity) =>

@@ -35,6 +35,9 @@ var abilityCat = func() testCatalog {
 	monster(118, "Moth Larva", "insect", "earth", 500, 400, &Effect{Op: "reviveSelf", On: "anyDestroy"})
 	monster(119, "Sphere", "machine", "dark", 1400, 1400, &Effect{Op: "blastOnDestroy"})
 	monster(120, "Beastking", "aqua", "water", 1000, 1100, &Effect{Op: "destroyFoe", On: "anyDestroy"})
+	monster(121, "Dragon Slayer", "warrior", "earth", 2600, 2300,
+		&Effect{Op: "boostPerField", On: "flip", Side: "enemy", Types: []string{"dragon"}, Amount: 500},
+		&Effect{Op: "boostPerGrave", On: "flip", Side: "enemy", Types: []string{"dragon"}, Amount: 500})
 
 	add(&CardDef{Num: 150, Name: "Raigeki", Kind: KindSpell, Effect: &Effect{Op: "destroyCross"}})
 	add(&CardDef{Num: 151, Name: "Dark Hole", Kind: KindSpell, Effect: &Effect{Op: "destroyAll"}})
@@ -153,6 +156,22 @@ func TestDestroyedBySpell(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatalf("a When destroyed card revives after a battle: %d on the board", n)
+	}
+}
+
+// Buster Blader's boosts count only the enemy's dragons, on the field and
+// in the graveyard.
+func TestEnemySideBoostsCountOnlyEnemyDragons(t *testing.T) {
+	g := abilityDuel(t)
+	g.Seats[0].Graveyard = []int{2, 9}
+	g.Seats[1].Graveyard = []int{2, 9, 1}
+	slayer := put(g, 121, 0, 0, 0, true)
+	put(g, 2, 0, 0, 1, false)
+	put(g, 9, 1, 2, 2, true)
+	must(t, g, 0, Action{Type: ActFlip, CardID: slayer.ID})
+	// One enemy dragon on the field and two in the enemy graveyard.
+	if slayer.AtkMod != 1500 || slayer.DefMod != 1500 {
+		t.Fatalf("boost %d/%d, want 1500/1500", slayer.AtkMod, slayer.DefMod)
 	}
 }
 

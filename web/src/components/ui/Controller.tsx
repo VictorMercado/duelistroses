@@ -132,7 +132,7 @@ function Focus({ view }: { view: GameView; }) {
           aria-label={card ? "Card details" : leader ? "Deck leader details" : "No card here"}
         >
           {num !== undefined && !card ? <img src={cardArt(num).art} alt="" draggable={false} className="min-h-0 w-full flex-1 object-contain" />
-            : num !== undefined ? <CardFace num={num} atk={card?.atk} def={card?.def} terrain={card?.terrain} className="max-h-full min-h-0 w-auto max-w-full flex-1 object-contain" /> : <span className="text-[11px] text-white/30">Empty square</span>}
+            : num !== undefined ? <CardFace num={num} atk={card?.atk} def={card?.def} terrain={card?.terrain} rarity={card?.rarity} className="max-h-full min-h-0 w-auto max-w-full flex-1 object-contain" /> : <span className="text-[11px] text-white/30">Empty square</span>}
           <span className="w-full truncate text-center text-[11px] text-white/70">{name}</span>
         </button>
       </div>
@@ -171,7 +171,7 @@ function HandStrip({ view }: { view: GameView; }) {
           const current = open && index === handIndex;
           return (
             <button key={card.id} onClick={() => tap(index)} className={`relative min-w-0 max-w-24 flex-1 basis-0 transition-transform ${current ? "-translate-y-2" : open ? "opacity-80" : ""}`}>
-              <CardFace num={card.num} className={`w-full ${current ? "ring-4 ring-yellow-400" : ""} ${picked ? "ring-4 ring-emerald-400" : ""} ${tooCostly ? "grayscale" : ""}`} />
+              <CardFace num={card.num} rarity={card.rarity} className={`w-full ${current ? "ring-4 ring-yellow-400" : ""} ${picked ? "ring-4 ring-emerald-400" : ""} ${tooCostly ? "grayscale" : ""}`} />
               {picked && open && <FuseBadge order={mode.picked.indexOf(card.id) + 1} />}
             </button>
           );

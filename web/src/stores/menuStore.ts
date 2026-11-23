@@ -3,10 +3,15 @@ import type { DeckSummary } from '@/net/api';
 
 /** Which screen of the menu is showing while no duel is on. */
 export type MenuScreen = 'lobby' | 'decks' | 'maps' | 'admin' | 'profile';
+/** The lobby's tab on phones and tablets, which show one of its panels at a time. */
+export type LobbyTab = 'start' | 'live' | 'friends';
 
 export const useMenuStore = create<{
   screen: MenuScreen;
   setScreen: (screen: MenuScreen) => void;
+  lobbyTab: LobbyTab;
+  /** Opens the lobby on this tab. */
+  showLobbyTab: (tab: LobbyTab) => void;
   /** Whose profile the profile screen shows; empty for your own. */
   profileName: string;
   showProfile: (name?: string) => void;
@@ -23,9 +28,14 @@ export const useMenuStore = create<{
   /** The board shown behind the menu: the map chosen in the lobby, or null for plain ground. */
   backdrop: { size: number; tiles: string[]; } | null;
   setBackdrop: (backdrop: { size: number; tiles: string[]; } | null) => void;
+  /** The chosen deck's leader, standing in the middle of that board; null for none (a random deck). */
+  backdropLeader: number | null;
+  setBackdropLeader: (num: number | null) => void;
 }>()((set) => ({
   screen: 'lobby',
   setScreen: (screen) => set({ screen }),
+  lobbyTab: 'start',
+  showLobbyTab: (lobbyTab) => set({ screen: 'lobby', lobbyTab }),
   profileName: '',
   showProfile: (name = '') => set({ screen: 'profile', profileName: name }),
   editDeck: null,
@@ -37,4 +47,6 @@ export const useMenuStore = create<{
   setNotice: (notice) => set({ notice }),
   backdrop: null,
   setBackdrop: (backdrop) => set({ backdrop }),
+  backdropLeader: null,
+  setBackdropLeader: (backdropLeader) => set({ backdropLeader }),
 }));

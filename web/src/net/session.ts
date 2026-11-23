@@ -7,6 +7,7 @@ import { readyCards } from '@/game/preload';
 
 import { useFusionStore } from '@/stores/fusionStore';
 import { showDestiny } from '@/stores/destinyStore';
+import { celebrateRarity } from '@/stores/rarityStore';
 import { showFlash, type FlashCard } from '@/stores/activationStore';
 import { wsUrl } from './api';
 import { voice } from './voice';
@@ -569,6 +570,7 @@ class Session {
         // A monster crossed a rarity threshold by killing: its foil changes on the board at once.
         const rarity = rarityInfo(event.text as Rarity);
         store.pushLog(`${who}'s ${cardName(event.num)} is now ${/^[AEIOU]/.test(rarity.name) ? 'an' : 'a'} ${rarity.name}!`, mine ? 'good' : 'info');
+        if (event.num != null && event.num >= 0) celebrateRarity(who, event.num, event.text as Rarity, mine);
         sound('powerup');
         break;
       }

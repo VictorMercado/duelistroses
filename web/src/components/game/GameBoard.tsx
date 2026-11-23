@@ -690,6 +690,18 @@ function LeaderArt({ num, facing }: { num: number; facing: number; }) {
   );
 }
 
+/**
+ * The menu's board: the chosen deck's leader in the middle square, its art
+ * alone. The rose, frame and seat colour beneath it are for duels only.
+ */
+function MenuLeader({ num, lift }: { num: number; lift: number; }) {
+  return (
+    <group position={[0, 0, 0.1 + lift]}>
+      <LeaderArt num={num} facing={CARD_FACING[0]} />
+    </group>
+  );
+}
+
 // How long a deck leader reels from a hit, and how far it is knocked.
 const HIT_TIME = 0.45;
 const HIT_KNOCK = 0.09;
@@ -812,6 +824,9 @@ export default function GameBoard() {
   const spectating = !!seats && !seats[seat];
   // Enough of the board to tell how high each square stands.
   const layoutView = useMemo(() => (duelLayout ? { size, tiles: duelLayout.split(",") } : null), [duelLayout, size]);
+  const menuLeader = useMenuStore((s) => s.backdropLeader);
+  // Its square's height on the menu's map (mountains and the like stand taller).
+  const menuLeaderLift = useMemo(() => liftAt({ size, tiles: menuLayout.split(",") }, 0, 0), [size, menuLayout]);
   const liftOf = useCallback((x: number, y: number) => (layoutView ? liftAt(layoutView, x, y) : 0), [layoutView]);
   const isEnemyOwner = useCallback((owner: number) => seats?.[owner]?.team !== myTeam, [seats, myTeam]);
   const upright = -(display ? displayRotation(arenaTurn) : BOARD_ROTATION[seat] ?? 0);
@@ -929,6 +944,15 @@ export default function GameBoard() {
           liftAt={liftOf}
           upright={upright}
         />
+      )}
+
+      {/* No duel on: the deck chosen in the lobby shows its leader in the middle of the board. */}
+      {!playing && menuLeader !== null && catalogCard(menuLeader) && (
+        <CardGuard>
+          <Suspense fallback={null}>
+            <MenuLeader key={menuLeader} num={menuLeader} lift={menuLeaderLift} />
+          </Suspense>
+        </CardGuard>
       )}
 
       {/* The turn player's deck leader glows like their cards. */}

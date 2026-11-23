@@ -296,7 +296,7 @@ func artVariants(image string) (full, small string) {
 
 // withFaces adds what the client needs to draw each card's face to the raw
 // card list: "frame", "template", "attributeIcon", and the WebP copies of the
-// art ("art", "artSmall") where they exist. Everything else in a card passes
+// art ("art", "artSmall") and of the frame ("templateSmall") where they exist. Everything else in a card passes
 // through untouched.
 func withFaces(cardsRaw []byte, c *Catalog, defs []*engine.CardDef) ([]byte, error) {
 	// A ritual card's text ends "... to summon <monster>."
@@ -324,7 +324,12 @@ func withFaces(cardsRaw []byte, c *Catalog, defs []*engine.CardDef) ([]byte, err
 		def := defs[i]
 		frame := c.Frame(def)
 		card["frame"], _ = json.Marshal(frame)
-		card["template"], _ = json.Marshal("textures/" + frame + "Template.png")
+		template := "textures/" + frame + "Template.png"
+		card["template"], _ = json.Marshal(template)
+		// A small WebP copy of the frame (textures/sm/), for the DOM's card tiles.
+		if _, small := artVariants(template); small != "" {
+			card["templateSmall"], _ = json.Marshal(small)
+		}
 		if icon := AttributeIcon(def); icon != "" {
 			card["attributeIcon"], _ = json.Marshal(icon)
 		}

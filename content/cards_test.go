@@ -154,6 +154,8 @@ func TestFusionFrame(t *testing.T) {
 		294: "normal", // Summoned Skull: likewise
 		24:  "fusion", // Thousand Dragon: a recipe result and a fusion monster
 		2:   "fusion", // Blue-Eyes Ultimate Dragon: a fusion monster no recipe makes
+		907: "effect", // Buster Blader
+		908: "fusion", // Dark Paladin: a fusion monster with an effect
 	} {
 		if got := catalog.Frame(catalog.Card(num)); got != want {
 			t.Errorf("%s: frame %q, want %q", catalog.Card(num).Name, got, want)

@@ -4,7 +4,7 @@ import { create } from "zustand";
 import { selectCanPause, selectPerspective, useGameStore } from "@/stores/gameStore";
 import { useSessionStore } from "@/stores/sessionStore";
 import { cardArt, catalogCard, HIDDEN_NUM } from "@/game/catalog";
-import { closeTilePreview, commitPicked, graveyardOf, handOwner, visibleHand, inspectCursorCard, inspectCursorTile, pointChoice, pointGraveCard, pointGraveyard, pointHand, press, selectChoice, stagedDefense, useInteraction, type Mode } from "@/game/interaction";
+import { closeTilePreview, commitPicked, graveRarity, graveyardOf, handOwner, visibleHand, inspectCursorCard, inspectCursorTile, pointChoice, pointGraveCard, pointGraveyard, pointHand, press, selectChoice, stagedDefense, useInteraction, type Mode } from "@/game/interaction";
 import { GLYPHS } from "@/input/actions";
 import { keyFor } from "@/input/keyboard";
 import { session } from "@/net/session";
@@ -91,22 +91,6 @@ export function CardHeading({ num, stars = false, large = false }: { num: number
   );
 }
 
-/** A card's text in a padded, labelled panel, set apart for the card inspector. */
-export function CardEffect({ num }: { num: number; }) {
-  const card = catalogCard(num);
-  const body = card?.text || card?.flavor;
-  if (!card || !body) return null;
-  const flavor = !card.text || (card.kind === "monster" && card.frame === "normal");
-  return (
-    <div className="border-l-2 border-yellow-300/70 bg-white/[0.06] px-4 py-3">
-      <p className="mb-1.5 text-[11px] font-bold uppercase tracking-widest text-yellow-300/80">{flavor ? "Description" : "Effect"}</p>
-      <p className={`text-[15px] leading-relaxed ${flavor ? "italic text-white/85" : "text-white"}`}>{body}</p>
-      {card.abilityPending && <p className="mt-2 text-xs text-white/45">Ability not active yet</p>}
-    </div>
-  );
-}
-
-
 // The portals' frame: gold, like the board's own pieces.
 const PORTAL = "pointer-events-auto overflow-hidden  border-2 border-yellow-700 bg-gray-900 shadow-lg shadow-black/60 transition-transform hover:border-yellow-500 active:scale-95";
 
@@ -139,7 +123,7 @@ export function FocusPortals() {
       </button>
       {num !== undefined && (
         <button onClick={inspectCursorCard} className={`${PORTAL} w-20 p-1 sm:w-24 md:w-28 [@media(max-height:500px)]:w-16`} aria-label={card ? "Card details" : "Deck leader details"}>
-          {card ? <CardFace num={num} atk={card.atk} def={card.def} terrain={card.terrain} /> : <img src={cardArt(num).art} alt="" draggable={false} className="aspect-square w-full object-cover" />}
+          {card ? <CardFace num={num} atk={card.atk} def={card.def} terrain={card.terrain} rarity={card.rarity} /> : <img src={cardArt(num).art} alt="" draggable={false} className="aspect-square w-full object-cover" />}
         </button>
       )}
     </div>
@@ -381,7 +365,7 @@ export function HandView() {
               onClick={() => pointHand(index)}
               className={`relative min-w-0 max-w-36 flex-1 basis-0 transition-transform [@media(max-height:500px)]:max-w-20 ${index === handIndex ? "-translate-y-4" : "opacity-80"}`}
             >
-              <CardFace num={card.num} className={`w-full ${index === handIndex ? "ring-4 ring-yellow-400" : partners.has(card.id) ? "ring-4 ring-fuchsia-400" : ""} ${picked ? "ring-4 ring-emerald-400" : ""} ${tooCostly ? "grayscale" : ""}`} />
+              <CardFace num={card.num} rarity={card.rarity} className={`w-full ${index === handIndex ? "ring-4 ring-yellow-400" : partners.has(card.id) ? "ring-4 ring-fuchsia-400" : ""} ${picked ? "ring-4 ring-emerald-400" : ""} ${tooCostly ? "grayscale" : ""}`} />
               {picked && <FuseBadge order={mode.picked.indexOf(card.id) + 1} />}
               {tooCostly && <span className="absolute inset-x-0 bottom-1 mx-auto w-fit bg-black/80 px-1 text-[10px] text-red-300">needs ★{def?.level}</span>}
               {fusable.has(card.id) && !picked && <span className="absolute -top-2 left-0 bg-fuchsia-500 px-1 text-[10px] font-bold text-black" title="Fuses with something in reach">⚗</span>}
@@ -480,7 +464,7 @@ export function GraveyardView() {
                 onClick={() => (choosing ? (choice === choiceIndex ? press("CONFIRM") : selectChoice(choice)) : pointGraveCard(index))}
                 className={`relative ${index === selected ? "ring-4 ring-yellow-400" : ""} ${off ? "opacity-30 grayscale" : ""}`}
               >
-                <CardFace num={num} className="w-full" />
+                <CardFace num={num} rarity={graveRarity(view, shown, total - 1 - index)} className="w-full" />
               </button>
             );
           })}

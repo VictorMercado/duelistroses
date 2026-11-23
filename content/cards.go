@@ -197,7 +197,7 @@ func (s *Service) NextFreeNum() int {
 
 // computedFields are added to each card when the catalog is served (see
 // withFaces), so a card copied from GET /api/cards can be saved back as is.
-var computedFields = []string{"frame", "template", "attributeIcon", "art", "artSmall"}
+var computedFields = []string{"frame", "template", "templateSmall", "attributeIcon", "art", "artSmall"}
 
 // EditResult is what saving a card answers.
 type EditResult struct {

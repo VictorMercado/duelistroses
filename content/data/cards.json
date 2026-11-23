@@ -15710,5 +15710,80 @@
   },
   "mask": "cards/906_Mask.png",
   "custom": true
+ },
+ {
+  "num": 907,
+  "name": "Buster Blader",
+  "kind": "monster",
+  "deckCost": 47,
+  "type": "warrior",
+  "attribute": "earth",
+  "level": 7,
+  "atk": 2600,
+  "def": 2300,
+  "text": "When this card is flipped face-up, it is increased by 500 points for every enemy DRAGON monster on the field and in the enemy Graveyard.",
+  "implemented": true,
+  "abilities": [
+   {
+    "op": "boostPerField",
+    "on": "flip",
+    "side": "enemy",
+    "types": [
+     "dragon"
+    ],
+    "amount": 500
+   },
+   {
+    "op": "boostPerGrave",
+    "on": "flip",
+    "side": "enemy",
+    "types": [
+     "dragon"
+    ],
+    "amount": 500
+   }
+  ],
+  "image": "cards/907.png",
+  "mask": "cards/907_Mask.png",
+  "custom": true
+ },
+ {
+  "num": 908,
+  "name": "Dark Paladin",
+  "kind": "monster",
+  "deckCost": 58,
+  "type": "spellcaster",
+  "attribute": "dark",
+  "level": 8,
+  "atk": 2900,
+  "def": 2400,
+  "text": "When this card is flipped face-up, it is increased by 500 points for every DRAGON monster on the field and in all Graveyards. While this card is face-up in the defense position, SPELL and ritual cards have no effect.",
+  "implemented": true,
+  "fusion": true,
+  "abilities": [
+   {
+    "op": "boostPerField",
+    "on": "flip",
+    "types": [
+     "dragon"
+    ],
+    "amount": 500
+   },
+   {
+    "op": "boostPerGrave",
+    "on": "flip",
+    "types": [
+     "dragon"
+    ],
+    "amount": 500
+   },
+   {
+    "op": "noSpells",
+    "on": "aura"
+   }
+  ],
+  "image": "cards/908.png",
+  "mask": "cards/908_Mask.png",
+  "custom": true
  }
 ]

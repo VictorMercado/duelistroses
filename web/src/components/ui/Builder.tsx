@@ -7,6 +7,7 @@ import {
   type CatalogCard, type DeckSummary, type MapSummary,
 } from "@/net/api";
 import { useSessionStore } from "@/stores/sessionStore";
+import MenuTabs from "./MenuTabs";
 import { useMenuStore, type MenuScreen } from "@/stores/menuStore";
 import CardFace from "./CardFace";
 import { CardInspector } from "./CardPreview";
@@ -220,6 +221,20 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
     setDraft(next);
     notify(null);
   };
+  // Unsaved edits: the draft differs from the saved deck (or, for a new one, holds anything).
+  const savedDeck = draft.id ? [...mine, ...made].find((d) => d.id === draft.id) : undefined;
+  const dirty = draft.id
+    ? !!savedDeck && (savedDeck.name !== draft.name || savedDeck.leaderNum !== draft.leaderNum
+      || !!savedDeck.isPublic !== draft.isPublic || savedDeck.cards.join() !== draft.cards.join())
+    : draft.cards.length > 0 || draft.leaderNum >= 0;
+  /** The quick deck picker: "" starts a new deck; anything else opens that saved deck. */
+  const pick = (id: string) => {
+    if (id === (draft.id ?? "")) return;
+    if (dirty && !confirm(`"${draft.name}" has unsaved changes. Switch decks and lose them?`)) return;
+    const deck = [...mine, ...made].find((d) => d.id === id);
+    if (deck) load(deck, false);
+    else { setDraft({ ...emptyDraft(), ownerId: foreign ? undefined : draft.ownerId, ownerName: foreign ? undefined : draft.ownerName }); notify(null); }
+  };
   /** Starts a new deck for someone: "" is ourselves. */
   const startFor = (id: string) => {
     const person = targets.find((t) => t.id === id);
@@ -400,6 +415,31 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 lg:grid lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-3">
       <section className={`${panel} min-h-0 flex-1 gap-2 p-2 sm:p-3 lg:gap-3 lg:p-4`}>
+        {/* Quick deck switch: open any of your decks without going through the deck panel. */}
+        {!guest && (
+          <label className="flex items-center gap-2 text-xs text-white/60">
+            <span className="shrink-0">Deck</span>
+            <select
+              className={`${filter} flex-1 font-semibold text-yellow-200 lg:flex-none lg:min-w-64`}
+              value={draft.id && savedDeck ? draft.id : ""}
+              onChange={(e) => pick(e.target.value)}
+              aria-label="Switch deck"
+            >
+              <option value="">{draft.id ? "＋ New deck" : `${draft.name || "New deck"} (unsaved)`}</option>
+              {mine.length > 0 && (
+                <optgroup label="Your decks">
+                  {mine.map((d) => <option key={d.id} value={d.id}>{d.name} · {d.deckCost}</option>)}
+                </optgroup>
+              )}
+              {made.length > 0 && (
+                <optgroup label="Made for friends">
+                  {made.map((d) => <option key={d.id} value={d.id}>{d.name} · for {d.ownerName}</option>)}
+                </optgroup>
+              )}
+            </select>
+            {dirty && <span className="shrink-0 text-yellow-300/80" title="Unsaved changes">● unsaved</span>}
+          </label>
+        )}
         <div className="flex flex-wrap gap-1 lg:gap-2">
           <input className={`${filter} w-full lg:w-auto lg:flex-[1_1_10rem]`} placeholder="Search name or effect…" value={search} onChange={(e) => setSearch(e.target.value)} />
           <select className={`${filter} flex-1 lg:flex-none`} value={kind} onChange={(e) => setKind(e.target.value)}>
@@ -426,7 +466,8 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
               onClick={() => open(card.num, shown.map((c) => c.num))}
               onMouseEnter={() => setFocus(card.num)}
               title={card.text}
-              className={`relative border border-white/15 bg-black/50 p-1 text-left hover:border-yellow-400 active:border-yellow-400 ${card.implemented === false && !card.locked ? "opacity-50 grayscale" : ""}`}
+              // Off-screen tiles skip layout and painting until scrolled near (12rem: a tile's height, about).
+              className={`relative border border-white/15 bg-black/50 p-1 text-left [contain-intrinsic-size:auto_12rem] [content-visibility:auto] hover:border-yellow-400 active:border-yellow-400 ${card.implemented === false && !card.locked ? "opacity-50 grayscale" : ""}`}
             >
               <CardFace num={card.num} className="w-full" />
               {card.locked && <span className="absolute inset-x-1 top-1 flex aspect-[68/98] items-center justify-center bg-black/55 text-2xl" title="Locked">🔒</span>}
@@ -823,9 +864,11 @@ export default function Builder() {
   const { token, user } = useSessionStore();
   const screen = useMenuStore((s) => s.screen);
   const setScreen = useMenuStore((s) => s.setScreen);
-  const [notice, setNotice] = useState<Notice>(null);
-
-  const go = (next: MenuScreen) => { setNotice(null); setScreen(next); };
+  // A notice belongs to the screen it was raised on: switching between the deck builder
+  // and the map editor (from the menu's tab bar) leaves it behind.
+  const [raised, setRaised] = useState<{ notice: Notice; on: MenuScreen; }>({ notice: null, on: screen });
+  const notice = raised.on === screen ? raised.notice : null;
+  const setNotice = useCallback((next: Notice) => setRaised({ notice: next, on: screen }), [screen]);
 
   // Signed out (or the session expired): back to the menu to sign in.
   useEffect(() => { if (!token || !user) setScreen("lobby"); }, [token, user, setScreen]);
@@ -834,24 +877,17 @@ export default function Builder() {
     if (!notice || notice.bad) return;
     const timer = setTimeout(() => setNotice(null), 4000);
     return () => clearTimeout(timer);
-  }, [notice]);
+  }, [notice, setNotice]);
   if (!token || !user) return null;
-
-  // Header buttons: small on phones.
-  const headerButton = " border border-white/25 px-2.5 py-1 text-xs hover:border-white active:border-yellow-400 lg:px-3 lg:py-2 lg:text-sm pointer-coarse:lg:min-h-11";
-  const tab = (target: MenuScreen, label: string) => (
-    <button className={`${headerButton} lg:order-3 ${screen === target ? "border-yellow-400 text-yellow-200" : ""}`} onClick={() => go(target)}>{label}</button>
-  );
 
   return (
     <div className={`absolute inset-0 z-40 flex flex-col gap-2 overscroll-contain bg-black/40 p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] pt-(--hud-top) font-mono text-white lg:gap-3 lg:overflow-hidden lg:p-3 lg:pr-[max(0.75rem,env(safe-area-inset-right))] lg:pt-[max(3.5rem,calc(env(safe-area-inset-top)+3rem))] ${screen === "maps" ? "overflow-y-auto" : "overflow-hidden"}`}>
+      {/* The menu's tab bar: in this column on phones and tablets, at the top centre on large screens. */}
+      {/* Phones and tablets: room on the right for the settings gear (App). */}
+      <MenuTabs className="shrink-0 mr-[3.25rem]" />
       <header className="flex flex-col gap-1.5 lg:flex-row lg:flex-wrap lg:items-center lg:gap-2">
-        {/* Room on the right for the settings gear. */}
-        <h1 className="pr-12 text-lg font-bold leading-tight text-yellow-300 lg:order-2 lg:mr-2 lg:pr-0 lg:text-xl">{screen === "maps" ? "Map editor" : "Deck builder"}</h1>
+        <h1 className="max-lg:hidden text-lg font-bold leading-tight text-yellow-300 lg:order-2 lg:mr-2 lg:pr-0 lg:text-xl">{screen === "maps" ? "Map editor" : "Deck builder"}</h1>
         <div className="flex items-center gap-1.5 lg:contents">
-          <button className={`${headerButton} lg:order-1`} onClick={() => go("lobby")}>← Menu</button>
-          {tab("decks", "Decks")}
-          {tab("maps", "Maps")}
           <span className="ml-auto truncate text-[11px] text-white/60 lg:order-4 lg:text-xs">{user.name}{user.guest && " (guest)"}</span>
         </div>
       </header>

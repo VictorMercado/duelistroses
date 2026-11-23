@@ -209,6 +209,8 @@ func TestFusionTable(t *testing.T) {
 		{535, 535, -1}, // two Thunder Dragons is the card game's recipe, not this game's
 		{799, 7, 501},  // Metalmorph + Red-Eyes B. Dragon = Red-Eyes Black Metal Dragon (a spell as material)
 		{0, 0, -1},     // Blue-Eyes has nothing stronger to become
+		{60, 907, 908}, // Dark Magician + Buster Blader = Dark Paladin, ahead of the type pairs
+		{907, 60, 908}, // either order
 	}
 	for _, c := range cases {
 		if got := fuse(c.a, c.b); got != c.want {

@@ -497,7 +497,7 @@ func (g *Game) doAbility(c *Card, e *Effect, foe *Card) {
 	case "boostPerGrave":
 		n := 0
 		for _, s := range g.Seats {
-			if e.Side == "own" && s.Index != c.Home {
+			if e.Side == "own" && s.Index != c.Home || e.Side == "enemy" && g.sameTeam(c.Owner, s.Index) {
 				continue
 			}
 			for _, num := range s.Graveyard {
@@ -508,7 +508,7 @@ func (g *Game) doAbility(c *Card, e *Effect, foe *Card) {
 		}
 		self(e.Amount*n, e.Amount*n)
 	case "boostPerField":
-		n := len(g.monsters(func(m *Card) bool { return m != c && matches(e, m.Def) }))
+		n := len(g.monsters(func(m *Card) bool { return m != c && g.sideOK(e.Side, c.Owner, m.Owner) && matches(e, m.Def) }))
 		self(e.Amount*n, e.Amount*n)
 	case "copyStrongest":
 		if best := g.strongest(g.monsters(func(m *Card) bool { return m != c && !m.FaceDown })); best != nil {

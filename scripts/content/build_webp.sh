@@ -7,6 +7,8 @@
 # For each cards/NNN.png it writes:
 #   cards/NNN.webp     512px, for the card detail view
 #   cards/sm/NNN.webp  256px, for the hand and the board
+# and for each textures/*Template.png (the card frames):
+#   textures/sm/NAMETemplate.webp  320px, for the card tiles in menus and the hand
 # The holo masks (NNN_Mask.png) stay PNG. The server offers a copy only once
 # it exists (content.withFaces), so art added later shows as PNG until this
 # runs again. Copies newer than their PNG are skipped.
@@ -35,3 +37,17 @@ for png in "$CARDS"/*.png; do
   fi
 done
 echo "webp: $made new copies in $CARDS ($(du -sh "$CARDS/sm" | cut -f1) small)"
+
+TEXTURES="$(dirname "$CARDS")/textures"
+TEMPLATE=320
+mkdir -p "$TEXTURES/sm"
+frames=0
+for png in "$TEXTURES"/*Template.png; do
+  [ -e "$png" ] || continue
+  small="$TEXTURES/sm/$(basename "$png" .png).webp"
+  if [ ! "$small" -nt "$png" ]; then
+    cwebp -quiet -q "$QUALITY" -alpha_q 100 -resize "$TEMPLATE" 0 "$png" -o "$small"
+    frames=$((frames + 1))
+  fi
+done
+echo "webp: $frames new frame copies in $TEXTURES/sm ($(du -sh "$TEXTURES/sm" | cut -f1))"

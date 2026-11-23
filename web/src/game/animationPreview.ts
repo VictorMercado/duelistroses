@@ -370,7 +370,18 @@ export const ANIMATIONS: AnimationPreview[] = [
       return [{ events: [ev({ type: 'destinyDraw', seat: ctx.me, cardId: card?.id })], wait: 2600 }];
     },
   },
+  {
+    id: 'rarity', label: 'Rarity up',
+    note: 'A monster that reaches a new rarity: its card rises at the new rarity with rays and sparks, after the kill\'s own popup. Each play shows the next rarity.',
+    beats: (ctx) => {
+      const rarity = RARITY_STEPS[rarityStep++ % RARITY_STEPS.length];
+      return [{ events: [ev({ type: 'rarity', seat: ctx.me, num: monsterNum(ctx), ...ctx.cursor, text: rarity })], wait: 3400 }];
+    },
+  },
 ];
+
+const RARITY_STEPS = ['rare', 'secret', 'ultra', 'ultimate', 'cosmic'] as const;
+let rarityStep = 0;
 
 // --- playing them ----------------------------------------------------------------
 

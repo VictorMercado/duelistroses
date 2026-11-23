@@ -30,6 +30,8 @@ export interface CatalogCard {
   ownFrame?: string;
   /** The template image and attribute icon, relative to /assets. */
   template?: string;
+  /** A small WebP copy of the template (320px), relative to /assets, when the server has one. */
+  templateSmall?: string;
   attributeIcon?: string;
   implemented?: boolean;
   abilityPending?: boolean;
