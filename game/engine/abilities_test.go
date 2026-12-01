@@ -38,12 +38,14 @@ var abilityCat = func() testCatalog {
 	monster(121, "Dragon Slayer", "warrior", "earth", 2600, 2300,
 		&Effect{Op: "boostPerField", On: "flip", Side: "enemy", Types: []string{"dragon"}, Amount: 500},
 		&Effect{Op: "boostPerGrave", On: "flip", Side: "enemy", Types: []string{"dragon"}, Amount: 500})
+	monster(122, "Magna Warrior", "rock", "earth", 2000, 2000, &Effect{Op: "unfuse", On: "destroyed", FaceDown: true})
 
 	add(&CardDef{Num: 150, Name: "Raigeki", Kind: KindSpell, Effect: &Effect{Op: "destroyCross"}})
 	add(&CardDef{Num: 151, Name: "Dark Hole", Kind: KindSpell, Effect: &Effect{Op: "destroyAll"}})
 	add(&CardDef{Num: 152, Name: "Copycat", Kind: KindSpell, Effect: &Effect{Op: "reviveCard", Side: "enemy", Kinds: []string{"spell"}}})
 	add(&CardDef{Num: 153, Name: "Insect Imitation", Kind: KindSpell, Effect: &Effect{Op: "imitation"}})
 	add(&CardDef{Num: 154, Name: "Eye of Truth", Kind: KindSpell, Effect: &Effect{Op: "peekHand"}})
+	add(&CardDef{Num: 157, Name: "The Inexperienced Spy", Kind: KindSpell, Effect: &Effect{Op: "spyTypes"}})
 	add(&CardDef{Num: 155, Name: "Creature Swap", Kind: KindSpell, Effect: &Effect{Op: "creatureSwap"}})
 	add(&CardDef{Num: 156, Name: "Sword of Dragon's Soul", Kind: KindSpell, Effect: &Effect{Op: "equip", Types: []string{"warrior"}, Grant: []*Effect{{Op: "autoDestroy", Types: []string{"dragon"}}}}})
 	add(&CardDef{Num: 160, Name: "Anti Raigeki", Kind: KindTrap, Effect: &Effect{Op: "trapJam", Trigger: "spell", Range: "full", Nums: []int{150}, Permanent: true}})
@@ -352,7 +354,7 @@ func TestPermanentTrapsAgainstHealingAndPowerUps(t *testing.T) {
 
 func TestGorgonsEye(t *testing.T) {
 	g := abilityDuel(t)
-	put(g, 164, 1, 1, 1, true)
+	put(g, 164, 1, 1, 0, true)
 	m := put(g, 1, 0, 0, 0, false)
 	must(t, g, 0, Action{Type: ActPosition, CardID: m.ID, Defense: true})
 	if m.Spellbound != -1 {
@@ -412,6 +414,30 @@ func TestEyeOfTruthShowsHandsForTheTurn(t *testing.T) {
 	}
 }
 
+func TestInexperiencedSpyShowsHiddenTypes(t *testing.T) {
+	g := abilityDuel(t)
+	hidden := put(g, 119, 1, 2, 2, true)
+	typeOf := func(seat int) string {
+		for _, c := range g.ViewFor(seat).Cards {
+			if c.ID == hidden.ID {
+				return c.Type
+			}
+		}
+		return "missing"
+	}
+	if typeOf(0) != "" {
+		t.Fatal("hidden before the spy is cast")
+	}
+	must(t, g, 0, Action{Type: ActFlip, CardID: put(g, 157, 0, 0, 0, true).ID})
+	if got := typeOf(0); got != "machine" {
+		t.Fatalf("the caster sees the type, got %q", got)
+	}
+	pass(t, g)
+	if typeOf(0) != "" {
+		t.Fatal("only for the turn")
+	}
+}
+
 func TestCreatureSwapMirrorsTheField(t *testing.T) {
 	g := abilityDuel(t)
 	a := put(g, 1, 0, 1, -1, false)
@@ -419,5 +445,57 @@ func TestCreatureSwapMirrorsTheField(t *testing.T) {
 	must(t, g, 0, Action{Type: ActFlip, CardID: put(g, 155, 0, 0, 0, true).ID})
 	if a.Pos != (Pos{-1, 1}) || b.Pos != (Pos{-2, -3}) {
 		t.Fatalf("a at %v, b at %v", a.Pos, b.Pos)
+	}
+}
+
+// A counter trap is shown in the same step as the spell it cancels: the
+// spell's show on the board needs to know it was cancelled.
+func TestCounterTrapSharesSpellBeat(t *testing.T) {
+	g := abilityDuel(t)
+	put(g, 160, 1, 2, 2, true)
+	g.TakeEvents()
+	must(t, g, 0, Action{Type: ActFlip, CardID: put(g, 150, 0, 0, 0, true).ID})
+	beats := map[string]int{}
+	for _, e := range g.TakeEvents() {
+		beats[e.Type+":"+e.Text] = e.Beat
+	}
+	spell, trap, negated := beats["spell:Raigeki"], beats["trap:Anti Raigeki"], beats["destroyed:negated"]
+	if spell == 0 || trap != spell || negated != spell {
+		t.Fatalf("want one beat for the spell and its counter, got %v", beats)
+	}
+}
+
+func TestUnfuseRevivesOnlyItsMaterials(t *testing.T) {
+	g := abilityDuel(t)
+	att := put(g, 3, 0, 0, 0, false)
+	magna := put(g, 122, 1, 0, 1, false)
+	// Fused from Elf and Light Grunt, which went to the graveyard; Dryad is
+	// in the graveyard too but was no material.
+	magna.Materials = []Material{{Num: 100, Home: 1}, {Num: 101, Home: 1}}
+	g.Seats[1].Graveyard = []int{102, 100, 101}
+	must(t, g, 0, Action{Type: ActMove, CardID: att.ID, X: 0, Y: 1})
+	got := map[int]bool{}
+	for _, c := range g.Board {
+		if c.Owner == 1 && c.FaceDown {
+			got[c.Def.Num] = true
+		}
+	}
+	if !got[100] || !got[101] || got[102] {
+		t.Fatalf("only the materials come back, face down: %v", got)
+	}
+	if gy := g.Seats[1].Graveyard; len(gy) != 2 || gy[0] != 102 || gy[1] != 122 {
+		t.Fatalf("graveyard: %v", gy)
+	}
+
+	// Not fused in this duel: no materials, nothing comes back.
+	g = abilityDuel(t)
+	att = put(g, 3, 0, 0, 0, false)
+	put(g, 122, 1, 0, 1, false)
+	g.Seats[1].Graveyard = []int{100, 101}
+	must(t, g, 0, Action{Type: ActMove, CardID: att.ID, X: 0, Y: 1})
+	for _, c := range g.Board {
+		if c.Owner == 1 && c.Def.Num != 122 && c.FaceDown {
+			t.Fatalf("%s came back without being a material", c.Def.Name)
+		}
 	}
 }

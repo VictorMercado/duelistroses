@@ -16,6 +16,9 @@ type Observation struct {
 	Legal []engine.Action
 	// Card looks a card number up in the catalog the game is using.
 	Card func(num int) *engine.CardDef
+	// Fuse, when set, says what two monsters fuse into (nil: no recipe), so
+	// a model can be told what a combination makes.
+	Fuse func(a, b *engine.CardDef) *engine.CardDef
 }
 
 // Decision is the chosen action and, optionally, something to say about it.

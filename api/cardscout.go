@@ -56,7 +56,73 @@ func (s *Server) registerCardScout(mux *http.ServeMux) {
 			fail(w, http.StatusInternalServerError, "could not read the suggestions")
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"status": s.Scout.Status(), "suggestions": list})
+		queue, err := s.Scout.Queue()
+		if err != nil {
+			fail(w, http.StatusInternalServerError, "could not read the queue")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"status": s.Scout.Status(), "suggestions": list, "queue": queue})
+	}))
+
+	// The card library: every card of the card database, a page at a time
+	// (?q=name&text=1&kind=fusion&state=new&attribute=DARK&race=Dragon&levelMin=4
+	// &levelMax=8&atkMin=2000&defMin=0&sort=atk&desc=1&offset=0&limit=60).
+	mux.HandleFunc("GET /api/admin/scout/library", admin(func(w http.ResponseWriter, r *http.Request, _ auth.User) {
+		v := r.URL.Query()
+		num := func(key string, none int) int {
+			n, err := strconv.Atoi(v.Get(key))
+			if err != nil {
+				return none
+			}
+			return n
+		}
+		page, err := s.Scout.Library(r.Context(), cardscout.LibraryQuery{
+			Search: v.Get("q"), InText: v.Get("text") == "1", Kind: v.Get("kind"), State: v.Get("state"),
+			Attribute: v.Get("attribute"), Race: v.Get("race"),
+			LevelMin: num("levelMin", 0), LevelMax: num("levelMax", 0), AtkMin: num("atkMin", -1), DefMin: num("defMin", -1),
+			Sort: v.Get("sort"), Desc: v.Get("desc") == "1", Offset: num("offset", 0), Limit: num("limit", 0),
+		})
+		if err != nil {
+			fail(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, page)
+	}))
+	// A card's picture (?size=small|large), kept on the server after the
+	// first time. Images cannot send headers: the token comes as ?token=.
+	mux.HandleFunc("GET /api/admin/scout/image/{card}", admin(func(w http.ResponseWriter, r *http.Request, _ auth.User) {
+		n, err := strconv.Atoi(r.PathValue("card"))
+		if err != nil {
+			fail(w, http.StatusBadRequest, "not a card id")
+			return
+		}
+		path, err := s.Scout.Image(r.Context(), n, r.URL.Query().Get("size"))
+		if err != nil {
+			fail(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		w.Header().Set("Cache-Control", "private, max-age=604800, immutable")
+		http.ServeFile(w, r, path)
+	}))
+	// {"sourceId": 123, "note": "..."} puts a card in the standby queue.
+	mux.HandleFunc("POST /api/admin/scout/queue", admin(func(w http.ResponseWriter, r *http.Request, u auth.User) {
+		var in struct {
+			SourceID int
+			Note     string
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&in); err != nil || in.SourceID <= 0 {
+			fail(w, http.StatusBadRequest, "malformed request")
+			return
+		}
+		done(w, s.Scout.Enqueue(r.Context(), in.SourceID, in.Note, u.Name))
+	}))
+	mux.HandleFunc("DELETE /api/admin/scout/queue/{card}", admin(func(w http.ResponseWriter, r *http.Request, _ auth.User) {
+		n, err := strconv.Atoi(r.PathValue("card"))
+		if err != nil {
+			fail(w, http.StatusBadRequest, "not a card id")
+			return
+		}
+		done(w, s.Scout.Dequeue(n))
 	}))
 	// {"running": true|false} switches background scouting on or off.
 	mux.HandleFunc("POST /api/admin/scout/running", admin(func(w http.ResponseWriter, r *http.Request, _ auth.User) {

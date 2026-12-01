@@ -51,6 +51,8 @@ type CardView struct {
 	// Rarity is the card's rarity for the player whose deck it came from
 	// (see rarity.go): empty for common, and for a card hidden from the viewer.
 	Rarity string `json:"rarity,omitempty"`
+	// Status is what is affecting the card, in words (see statusOf).
+	Status []CardStatus `json:"status,omitempty"`
 }
 
 type HandCardView struct {
@@ -129,6 +131,10 @@ type View struct {
 	QuietTurns int `json:"quietTurns"`
 	WinnerTeam int `json:"winnerTeam"`
 	MaxStars   int `json:"maxStars"`
+	// StarsPerTurn is what each turn adds to a duelist's summoning stars.
+	StarsPerTurn int `json:"starsPerTurn,omitempty"`
+	// MaxRounds is the round after which the duel is decided on LP (0: none).
+	MaxRounds int `json:"maxRounds,omitempty"`
 	// The field limits per duelist (a team shares MaxMonsters × its duelists),
 	// so a client can tell a play will fit before the server answers.
 	MaxMonsters int            `json:"maxMonsters"`
@@ -203,7 +209,7 @@ func (g *Game) view(viewer int, all bool) View {
 	half := g.Cfg.Size / 2
 	v := View{
 		Phase: g.Phase, Size: g.Cfg.Size, Turn: g.Turn, TurnCount: g.TurnCount, Round: g.Round, QuietTurns: g.QuietTurns,
-		WinnerTeam: g.WinnerTeam, MaxStars: g.Cfg.MaxStars, MaxMonsters: g.Cfg.MaxMonsters, MaxSpells: g.Cfg.MaxSpells,
+		WinnerTeam: g.WinnerTeam, MaxStars: g.Cfg.MaxStars, StarsPerTurn: g.Cfg.StarsPerTurn, MaxRounds: g.Cfg.MaxRounds, MaxMonsters: g.Cfg.MaxMonsters, MaxSpells: g.Cfg.MaxSpells,
 		Tiles: make([]string, 0, g.Cfg.Size*g.Cfg.Size),
 		Hand:  []HandCardView{}, Cards: []CardView{},
 	}
@@ -265,6 +271,7 @@ func (g *Game) view(viewer int, all bool) View {
 				cv.Terrain = c.Def.bonus(g.Tiles[c.Pos])
 			}
 		}
+		cv.Status = g.statusOf(c, cv.Hidden)
 		v.Cards = append(v.Cards, cv)
 	}
 

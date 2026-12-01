@@ -9,9 +9,12 @@ import RitualRitesEffect from "./RitualRites";
 import { useRitualStore } from "@/stores/ritualStore";
 import LightningEffect from "./Lightning";
 import DarkHoleEffect from "./DarkHole";
+import MirrorForceEffect from "./MirrorForce";
 import ExodiaEffect from "./Exodia";
 import LeaderStrikesEffect, { STRIKE_TRAVEL } from "./LeaderStrikes";
+import SpyMarks from "./SpyMarks";
 import { useFusionStore } from "@/stores/fusionStore";
+import { useStageStore } from "@/stores/stageStore";
 import { ASSET_URL, SEAT_COLORS } from "@/const";
 import { selectPerspective, useGameStore } from "@/stores/gameStore";
 import { useUIStore } from "@/stores/uiStore";
@@ -20,7 +23,8 @@ import { pointTile, selectionOf, useInteraction } from "@/game/interaction";
 import type { GameView, Pos, Selection } from "@/net/protocol";
 import { ease } from "@/game/motion";
 import { BOARD_ROTATION, displayRotation } from "@/game/orientation";
-import { cardArt, catalogCard } from "@/game/catalog";
+import { cardArt, catalogCard, toRenderCard } from "@/game/catalog";
+import { useArenaView } from "@/game/arenaDisplay";
 import { FOREST_TREE_HEIGHT, LABYRINTH_WALL_HEIGHT, liftAt, MOUNTAIN_HEIGHT, TOON_BOOK_HEIGHT } from "@/game/terrain";
 
 const TERRAINS = ["normal", "sogen", "forest", "wasteland", "mountain", "umi", "yami", "toon", "crush", "labyrinth"];
@@ -372,6 +376,7 @@ const CardOverflows = memo(CardOverflowsEffect);
 const RitualRites = memo(RitualRitesEffect);
 const Lightning = memo(LightningEffect);
 const DarkHole = memo(DarkHoleEffect);
+const MirrorForce = memo(MirrorForceEffect);
 const Exodia = memo(ExodiaEffect);
 const LeaderStrikes = memo(LeaderStrikesEffect);
 
@@ -546,10 +551,10 @@ const Tiles = memo(function Tiles({ layout, size }: { layout: string; size: numb
 /** Colour of the halo around the turn player's pieces. */
 const READY_COLOR = "#ffb300";
 /** How far the halo spreads, in squares: a little past the square's edge. */
-const HALO_SIZE = 1.8;
+const HALO_SIZE = 1.3;
 
 /**
- * The halo's glow: a soft ring, faint in the middle (under the card), bright
+ * The halo's glow: a soft square ring, faint in the middle (under the card), bright
  * around where the card's edges are, and fading out past the square. Painted
  * once on a canvas and shared by every halo.
  */
@@ -561,16 +566,35 @@ function halo(): CanvasTexture {
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext("2d");
   if (ctx) {
+    // A square glow: the same amber stops as before, laid out by distance to
+    // the square's edge rather than to its centre. A high p-norm squares it
+    // off while keeping the corners a touch soft.
+    const stops: [number, number, number, number, number][] = [
+      [0, 255, 170, 0, 0.35],
+      [0.3, 255, 170, 0, 0.6],
+      [0.45, 255, 150, 0, 1],
+      [0.65, 255, 120, 0, 0.55],
+      [1, 255, 90, 0, 0],
+    ];
+    const P = 8;
+    const image = ctx.createImageData(size, size);
     const c = size / 2;
-    const gradient = ctx.createRadialGradient(c, c, 0, c, c, c);
-    // Deep amber rather than pale yellow: it reads as colour, not as light.
-    gradient.addColorStop(0, "rgba(255,170,0,0.35)");
-    gradient.addColorStop(0.3, "rgba(255,170,0,0.6)");
-    gradient.addColorStop(0.45, "rgba(255,150,0,1)");
-    gradient.addColorStop(0.65, "rgba(255,120,0,0.55)");
-    gradient.addColorStop(1, "rgba(255,90,0,0)");
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, size, size);
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const dx = Math.abs(x + 0.5 - c) / c, dy = Math.abs(y + 0.5 - c) / c;
+        const d = Math.min(1, (dx ** P + dy ** P) ** (1 / P));
+        let i = 1;
+        while (i < stops.length - 1 && d > stops[i][0]) i++;
+        const [t0, r0, g0, b0, a0] = stops[i - 1], [t1, r1, g1, b1, a1] = stops[i];
+        const t = (d - t0) / (t1 - t0);
+        const o = (y * size + x) * 4;
+        image.data[o] = r0 + (r1 - r0) * t;
+        image.data[o + 1] = g0 + (g1 - g0) * t;
+        image.data[o + 2] = b0 + (b1 - b0) * t;
+        image.data[o + 3] = 255 * (a0 + (a1 - a0) * t);
+      }
+    }
+    ctx.putImageData(image, 0, 0);
   }
   haloTexture = new CanvasTexture(canvas);
   haloTexture.colorSpace = SRGBColorSpace;
@@ -702,6 +726,60 @@ function MenuLeader({ num, lift }: { num: number; lift: number; }) {
   );
 }
 
+/**
+ * The squares around the menu's leader, nearest first (then clockwise from
+ * the top), on a board `size` squares across with the leader in the middle.
+ */
+function squaresAroundCentre(size: number): Pos[] {
+  const r = Math.floor(size / 2);
+  const squares: Pos[] = [];
+  for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) if (x || y) squares.push({ x, y });
+  const angle = (p: Pos) => (Math.atan2(p.x, p.y) + 2 * Math.PI) % (2 * Math.PI);
+  return squares.sort((a, b) => (a.x * a.x + a.y * a.y) - (b.x * b.x + b.y * b.y) || angle(a) - angle(b));
+}
+
+// Preview ids for the menu's deck, clear of the inspector's (-1_000_000 - num).
+const MENU_DECK_ID = -2_000_000;
+
+/**
+ * The menu's board: the chosen deck laid out face up around its leader, so a
+ * player sees what they are about to duel with. Monsters come first, strongest
+ * nearest the leader, then spells, power-ups, rituals and traps. The fusion
+ * deck has the far edge's row to itself (the 40 still fit in the 41 squares
+ * left), overlapping a little when it holds more cards than the row has squares.
+ */
+function MenuDeck({ nums, fusions, size, layout }: { nums: number[]; fusions: number[]; size: number; layout: string; }) {
+  const cards = useMemo(() => {
+    const view = { size, tiles: layout.split(",") };
+    const edge = Math.floor(size / 2);
+    const order = { monster: 0, spell: 1, ritual: 2, trap: 3 } as const;
+    const known = nums.map((num) => ({ num, def: catalogCard(num) })).filter((c) => c.def);
+    known.sort((a, b) => order[a.def!.kind] - order[b.def!.kind] || (b.def!.atk ?? 0) - (a.def!.atk ?? 0) || a.num - b.num);
+    const row = fusions.filter((num) => catalogCard(num));
+    const squares = squaresAroundCentre(size).filter((p) => !row.length || p.y !== edge);
+    const place = (num: number, x: number, y: number, i: number) => {
+      const def = catalogCard(num)!;
+      return toRenderCard({
+        id: MENU_DECK_ID - i, num, owner: 0, x, y, faceDown: false, defense: false, acted: false,
+        atk: def.atk ?? 0, def: def.def ?? 0,
+      }, i, liftAt(view, Math.round(x), y));
+    };
+    const main = known.slice(0, squares.length).map(({ num }, i) => place(num, squares[i].x, squares[i].y, i));
+    // A square apiece while they fit, from the middle out; squeezed together past that.
+    const step = row.length > size ? (size - 1) / (row.length - 1) : 1;
+    const first = row.length > size ? -edge : -Math.floor((row.length - 1) / 2);
+    const extra = row.map((num, i) => place(num, first + i * step, edge, main.length + i));
+    return [...main, ...extra];
+  }, [nums, fusions, size, layout]);
+  return cards.map((card) => (
+    <CardGuard key={card.id}>
+      <Suspense fallback={null}>
+        <YugiohCard card={card} facing={CARD_FACING[0] ?? 0} />
+      </Suspense>
+    </CardGuard>
+  ));
+}
+
 // How long a deck leader reels from a hit, and how far it is knocked.
 const HIT_TIME = 0.45;
 const HIT_KNOCK = 0.09;
@@ -802,7 +880,9 @@ export default function GameBoard() {
   const fusing = useFusionStore((s) => s.queue.map((c) => c.resultId).join(","));
   // Ritual monsters still being summoned, likewise (see RitualRites).
   const ritualHidden = useRitualStore((s) => s.hidden);
-  const hiddenIds = useMemo(() => new Set([...(fusing ? fusing.split(",").map(Number) : []), ...ritualHidden]), [fusing, ritualHidden]);
+  // Cards the state brings in at a step still to be played (see game/beats).
+  const withheld = useStageStore((s) => s.withheld);
+  const hiddenIds = useMemo(() => new Set([...(fusing ? fusing.split(",").map(Number) : []), ...ritualHidden, ...withheld]), [fusing, ritualHidden, withheld]);
   const landing = useFusionStore((s) => s.landing);
   // A card we just played flies in before the server answers (see Prediction).
   const predictedId = useGameStore((s) => s.prediction?.card.id);
@@ -810,11 +890,14 @@ export default function GameBoard() {
   // Changes staged on the picked-up card, shown on the board before they are committed.
   const stagedFlip = useInteraction((s) => s.mode.kind === "card" && s.mode.flip);
   const stagedPosition = useInteraction((s) => s.mode.kind === "card" && s.mode.switchPosition);
+  // ...and kept shown once sent, until the server answers.
+  const sentOrder = useInteraction((s) => s.sentOrder);
   const showTiles = useUIStore((s) => s.showTiles);
   const showCards = useUIStore((s) => s.showCards);
   const showPlayers = useUIStore((s) => s.showPlayers);
-  // The arena display turns the board as it is set to (see ArenaDisplay).
-  const display = useGameStore((s) => s.display);
+  // The arena display turns the board as it is set to (see ArenaDisplay), as
+  // does a sandbox trying the display out.
+  const display = useArenaView();
   const arenaTurn = useUIStore((s) => s.arenaTurn);
 
   const myTeam = seats?.[seat]?.team ?? -1;
@@ -824,7 +907,26 @@ export default function GameBoard() {
   const spectating = !!seats && !seats[seat];
   // Enough of the board to tell how high each square stands.
   const layoutView = useMemo(() => (duelLayout ? { size, tiles: duelLayout.split(",") } : null), [duelLayout, size]);
+  // Cards the state took away at a step still to be played: drawn where they were, out of reach.
+  const ghosts = useStageStore((s) => s.ghosts);
+  const shown = useMemo(() => {
+    const live = cards.map((card, index) => ({ card, view: views?.[index] }));
+    if (!ghosts.length) return live;
+    const lift = (x: number, y: number) => (layoutView ? liftAt(layoutView, x, y) : 0);
+    const present = new Set(cards.map((c) => c.id));
+    const extra = ghosts.filter((g) => !present.has(g.id))
+      .map((g, i) => ({ card: toRenderCard(g, cards.length + i, lift(g.x, g.y)), view: undefined }));
+    return [...live, ...extra];
+  }, [cards, views, ghosts, layoutView]);
   const menuLeader = useMenuStore((s) => s.backdropLeader);
+  const menuCards = useMenuStore((s) => s.backdropCards);
+  const menuFusions = useMenuStore((s) => s.backdropFusions);
+  const showMenuDeck = useUIStore((s) => s.showMenuDeck);
+  const showMenuBoard = useUIStore((s) => s.showMenuBoard);
+  // The canvas draws on demand: once the menu's deck has been laid out or
+  // cleared away, draw it (the settings' own redraw comes before React does).
+  const invalidate = useThree((s) => s.invalidate);
+  useEffect(() => { invalidate(); }, [invalidate, showMenuDeck, showMenuBoard, menuCards, menuFusions, menuLeader]);
   // Its square's height on the menu's map (mountains and the like stand taller).
   const menuLeaderLift = useMemo(() => liftAt({ size, tiles: menuLayout.split(",") }, 0, 0), [size, menuLayout]);
   const liftOf = useCallback((x: number, y: number) => (layoutView ? liftAt(layoutView, x, y) : 0), [layoutView]);
@@ -833,22 +935,27 @@ export default function GameBoard() {
 
   return (
     <group position={[0, 0, 1]} rotation={[0, 0, display ? displayRotation(arenaTurn) : BOARD_ROTATION[seat] ?? 0]}>
-      <Table size={size} />
-      {showTiles && layout && <Tiles layout={layout} size={size} />}
+      {/* Behind the menu the table and its squares can be switched off, leaving
+          the deck's cards on their own. Hidden, not unmounted: their textures stay loaded. */}
+      <group visible={playing || showMenuBoard}>
+        <Table size={size} />
+        {showTiles && layout && <Tiles layout={layout} size={size} />}
+      </group>
       {playing && <Highlights />}
       {/* The ATK/DEF font, loaded before the first card is played (a card would wait on it). */}
       {playing && <CardGuard><Suspense fallback={null}><WarmCardFont /></Suspense></CardGuard>}
       {playing && <RemoteCursors />}
       {playing && <RemoteSelections />}
 
-      {showCards && cards.map((rendered, index) => {
+      {showCards && shown.map(({ card: rendered, view }) => {
         if (hiddenIds.has(rendered.id)) return null;
-        const view = views?.[index];
-        const staged = rendered.id === selectedId && (stagedFlip || stagedPosition);
-        const card = staged ? {
+        const sent = sentOrder?.cardId === rendered.id ? sentOrder : null;
+        const flip = sent ? sent.flip : rendered.id === selectedId && stagedFlip;
+        const position = sent ? sent.switchPosition : rendered.id === selectedId && stagedPosition;
+        const card = flip || position ? {
           ...rendered,
-          isFaceDown: stagedFlip ? false : rendered.isFaceDown,
-          isDefenseMode: stagedPosition ? !rendered.isDefenseMode : rendered.isDefenseMode,
+          isFaceDown: flip ? false : rendered.isFaceDown,
+          isDefenseMode: position ? !rendered.isDefenseMode : rendered.isDefenseMode,
         } : rendered;
         return (
           <group key={card.id}>
@@ -917,6 +1024,15 @@ export default function GameBoard() {
         />
       )}
 
+      {/* Mirror Force: blades of wind from the trap through the attacker's monsters. */}
+      {playing && showCards && (
+        <MirrorForce
+          liftAt={liftOf}
+          facingFor={facingFor}
+          isEnemy={isEnemyOwner}
+        />
+      )}
+
       {/* Dark Hole: the field whirls into a black hole in the middle of the board. */}
       {playing && showCards && (
         <DarkHole
@@ -938,6 +1054,9 @@ export default function GameBoard() {
         />
       )}
 
+      {/* The Inexperienced Spy: the enemy's hidden cards show their type for a few seconds. */}
+      {playing && showCards && <SpyMarks liftAt={liftOf} upright={upright} />}
+
       {/* A deck leader losing LP: the hit, and how much it cost. */}
       {playing && showPlayers && (
         <LeaderStrikes
@@ -954,6 +1073,9 @@ export default function GameBoard() {
           </Suspense>
         </CardGuard>
       )}
+
+      {/* ...and its cards face up around it, the deck at a glance. */}
+      {!playing && showCards && showMenuDeck && menuCards.length > 0 && <MenuDeck nums={menuCards} fusions={menuFusions} size={size} layout={menuLayout} />}
 
       {/* The turn player's deck leader glows like their cards. */}
       {showPlayers && seats?.map((s) => s.alive && s.index === turn && (

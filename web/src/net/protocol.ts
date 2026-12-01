@@ -35,7 +35,17 @@ export interface CardView {
   type?: string;
   /** Its rarity for the player whose deck it came from; absent for common, and for a card hidden from us. */
   rarity?: Rarity;
+  /** What is affecting the card, in words (engine/status.go): spellbinding, power-ups, auras. */
+  status?: CardStatus[];
 }
+
+/**
+ * One thing affecting a card on the board (engine/status.go). `label` is the
+ * short chip text ("Spellbound: 2"), `detail` the full sentence, `kind` what
+ * it is, for the icon that will replace the label. `tone` is from its
+ * controller's side: buff good, debuff bad.
+ */
+export interface CardStatus { kind: string; label: string; detail: string; tone: 'buff' | 'debuff' | 'info'; }
 
 export interface SeatView {
   index: number;
@@ -122,6 +132,12 @@ export interface GameEvent {
   text?: string;
   /** A fusionChain event's merges, in order. */
   steps?: ChainStep[];
+  /**
+   * The step of the story this event belongs to (see game/beats): events
+   * sharing a number are shown together, each step after the one before.
+   * Missing from an older server (or replay): the whole update is one step.
+   */
+  beat?: number;
 }
 
 /**
@@ -145,8 +161,28 @@ export interface SeatInfo {
   name: string;
   userId?: string;
   deckName?: string;
+  /** A computer player's kind: 'llm', 'llm:<model id>' or a rule-based personality ('balanced'...). */
+  botKind?: string;
   connected: boolean;
   open: boolean;
+}
+
+/** Someone connected to the room: a player in a seat (seat >= 0) or a spectator (-1). */
+export interface PersonInfo {
+  /** Tells two connections of one user apart (a phone and an arena display). */
+  cid: number;
+  userId: string;
+  name: string;
+  seat: number;
+  host?: boolean;
+  guest?: boolean;
+  /** The room's arena display rather than a person as such. */
+  display?: boolean;
+  inVoice?: boolean;
+  /** The host has muted their text chat. */
+  chatMuted?: boolean;
+  /** The host has kept them out of voice chat. */
+  voiceBanned?: boolean;
 }
 
 export interface RoomInfo {
@@ -154,10 +190,14 @@ export interface RoomInfo {
   mode: '1v1' | '2v2';
   size: number;
   mapName: string;
+  /** The map as the host picked it: a map id, 'random' or 'generate' (absent: generate). */
+  mapChoice?: string;
   started: boolean;
   finished: boolean;
   spectators: number;
   seats: SeatInfo[];
+  /** Everyone connected: players by seat, then spectators. */
+  people?: PersonInfo[];
   /** True while players may still change seats and teams. */
   lobby: boolean;
   private: boolean;
@@ -175,7 +215,12 @@ export interface RoomInfo {
   displayTurn: number;
   /** With a display: each player's d-pad "up" is away from their own edge, not up the display's screen. */
   seatControls: boolean;
+  /** By seat: the board direction a phone's d-pad "up" moves the cursor (N is +y, E is +x). The server decides; phones follow. */
+  padUp?: Compass[];
 }
+
+/** A board direction: N is +y, E is +x (seat 0 sits on the south edge). */
+export type Compass = 'N' | 'E' | 'S' | 'W';
 
 /** What a player has picked up and where it may go, as the arena display lights it. */
 export interface Selection {
@@ -192,6 +237,13 @@ export type LobbyMessage =
    *  'bot:<personality>' is honoured for administrators only; a plain 'bot' plays a random personality. */
   | { t: 'seat'; seat: number; kind: 'human' | 'bot' | 'bot:balanced' | 'bot:aggressive' | 'bot:builder' | 'bot:defensive' | 'bot:llm' | `bot:llm:${string}`; }
   | { t: 'mode'; mode: '1v1' | '2v2'; }
+  /** Plays this deck (empty: a random starter); any player, until the duel starts. */
+  | { t: 'deck'; deckId: string; }
+  /** The host's choice of map: a map id, 'random' or 'generate'. */
+  | { t: 'map'; map: string; }
+  /** The host's say over someone else: mute their chat, keep them out of voice, move them to the
+   *  spectators, hand them the room, or remove them for good (see game/people.go). */
+  | { t: 'perm'; user: string; op: 'chat' | 'voice' | 'stand' | 'host' | 'kick'; on?: boolean; }
   | { t: 'start'; };
 
 /** An administrator's test tools (game/room.go adminTool). */
@@ -209,6 +261,8 @@ export type AdminTool =
   | { op: 'control'; seat: number; }
   | { op: 'follow'; on: boolean; }
   | { op: 'unlimited'; on: boolean; }
+  /** Show only what the seat being played may see: the other side's face-down cards and hand stay hidden. */
+  | { op: 'hidden'; on: boolean; }
   /** A saved map's id, or '' for a freshly generated one. Another size deals a new duel. */
   | { op: 'map'; map: string; };
 
@@ -221,6 +275,8 @@ export interface SandboxInfo {
   follow: boolean;
   /** Cards are free to play and the field limits are off. */
   unlimited: boolean;
+  /** Only what the seat being played may see is shown, as a player would see it. */
+  hidden?: boolean;
 }
 
 export type Action =
@@ -247,7 +303,7 @@ export type ServerMessage =
   | { t: 'thought'; seat: number; name: string; message: string; action?: string; }
   | { t: 'pong'; ts: number; }
   /** Voice chat: whom we are linked to (see net/voice.ts); cid is our own connection's id. */
-  | { t: 'voice'; cid: number; peers?: VoicePeer[]; ice?: ICEServer[]; }
+  | { t: 'voice'; cid: number; peers?: VoicePeer[]; ice?: ICEServer[]; /** Set when the host has kept us out of voice chat. */ message?: string; }
   /** A voice call setup message from another connection. */
   | { t: 'rtc'; cid: number; data: unknown; };
 

@@ -677,15 +677,34 @@ func TestControlLastsOneTurn(t *testing.T) {
 
 func TestTraps(t *testing.T) {
 	g := duel(t)
-	pit := put(g, 30, 1, 1, 1, true)
+	pit := put(g, 30, 1, 1, 0, true)
 	walker := put(g, 1, 0, 0, -1, false)
 	must(t, g, 0, Action{Type: ActMove, CardID: walker.ID, X: 0, Y: 0})
 	if walker.OnBoard || pit.OnBoard {
 		t.Fatal("a limited range trap destroys a monster that steps next to it")
 	}
 
+	// Only north, south, east and west of it: a diagonal step goes by.
 	g = duel(t)
 	pit = put(g, 30, 1, 1, 1, true)
+	walker = put(g, 1, 0, 0, -1, false)
+	must(t, g, 0, Action{Type: ActMove, CardID: walker.ID, X: 0, Y: 0})
+	if !walker.OnBoard || !pit.OnBoard {
+		t.Fatal("a limited range trap ignores a monster on a diagonal")
+	}
+
+	// A monster that wins a battle and takes the loser's square has stepped next to the trap too.
+	g = duel(t)
+	pit = put(g, 30, 1, 1, 0, true)
+	put(g, 4, 1, 0, 0, false) // their Wall, 300 ATK, in attack position
+	winner := put(g, 1, 0, 0, -1, false)
+	must(t, g, 0, Action{Type: ActMove, CardID: winner.ID, X: 0, Y: 0})
+	if winner.OnBoard || pit.OnBoard {
+		t.Fatal("a trap destroys a monster that wins a battle next to it")
+	}
+
+	g = duel(t)
+	pit = put(g, 30, 1, 1, 0, true)
 	titan := put(g, 3, 0, 0, -1, false) // 3000 ATK, above the trap's limit
 	must(t, g, 0, Action{Type: ActMove, CardID: titan.ID, X: 0, Y: 0})
 	if !titan.OnBoard || !pit.OnBoard {
@@ -693,7 +712,7 @@ func TestTraps(t *testing.T) {
 	}
 
 	g = duel(t)
-	put(g, 31, 1, 1, 1, true)
+	put(g, 31, 1, 1, 0, true)
 	walker = put(g, 1, 0, 0, -1, false)
 	must(t, g, 0, Action{Type: ActMove, CardID: walker.ID, X: 0, Y: 0})
 	if walker.Spellbound != 3 || g.here(walker) != 600 {
@@ -1433,4 +1452,92 @@ func TestChainStartsFromFieldCard(t *testing.T) {
 	if got := g.Board[Pos{0, -2}]; got == nil || got.Def.Num != 4 {
 		t.Fatalf("board %+v", got)
 	}
+}
+
+// A fusion that lands on crush terrain is told in steps, in order: the cards
+// merging, the fusion landing, then the fusion crushed (see Event.Beat).
+func TestFusionCrushedBeats(t *testing.T) {
+	g := New(DefaultConfig(7), cat, map[Pos]string{{0, -2}: TerrainCrush}, []SeatSetup{{Team: 0, Deck: deckOf(1, 2)}, {Team: 1, Deck: deckOf(1, 2)}}, 1)
+	g.TakeEvents()
+	s := g.Seats[0]
+	s.Stars = 99
+	pick := func(num int) int {
+		c := g.newCard(num, 0)
+		s.Hand = append(s.Hand, c)
+		return c.ID
+	}
+	must(t, g, 0, Action{Type: ActSummon, CardIDs: []int{pick(1), pick(2)}, X: 0, Y: -2})
+	beat := map[string]int{}
+	for _, e := range g.TakeEvents() {
+		key := e.Type
+		if e.Type == "destroyed" {
+			key += ":" + e.Text
+		}
+		beat[key] = e.Beat
+	}
+	chain, materials, summon, crushed := beat["fusionChain"], beat["destroyed:fusion"], beat["summon"], beat["destroyed:crushed"]
+	if chain == 0 || materials != chain {
+		t.Fatalf("the materials go with the chain that used them: %v", beat)
+	}
+	if !(chain < summon && summon < crushed) {
+		t.Fatalf("want chain < summon < crushed, got %v", beat)
+	}
+}
+
+// A fusion costs its most expensive material, not the sum of them and not
+// the card it makes: Grunt (★3) + Drake (★4) into Drake Knight (★6) costs ★4.
+func TestFusionCostsHighestMaterial(t *testing.T) {
+	for _, stars := range []int{4, 3} {
+		g := duel(t)
+		s := g.Seats[0]
+		s.Stars = stars
+		var ids []int
+		for _, num := range []int{1, 2} {
+			c := g.newCard(num, 0)
+			s.Hand = append(s.Hand, c)
+			ids = append(ids, c.ID)
+		}
+		err := g.Apply(0, Action{Type: ActSummon, CardIDs: ids, X: 0, Y: -2})
+		if stars == 4 && (err != nil || s.Stars != 0) {
+			t.Fatalf("with ★4: err %v, ★%d left", err, s.Stars)
+		}
+		if stars == 3 && err == nil {
+			t.Fatal("★3 is not enough for a ★4 material")
+		}
+	}
+}
+
+func TestSpellsEatSpellsAndTraps(t *testing.T) {
+	// A face-down spell moves onto an enemy trap: the trap is gone, the spell takes its square.
+	g := duel(t)
+	spell := put(g, 20, 0, 0, 0, true)
+	pit := put(g, 30, 1, 0, 1, true)
+	must(t, g, 0, Action{Type: ActMove, CardID: spell.ID, X: 0, Y: 1})
+	if pit.OnBoard || !spell.OnBoard || spell.Pos != (Pos{0, 1}) || !spell.FaceDown {
+		t.Fatalf("trap on board %v, spell on board %v at %v", pit.OnBoard, spell.OnBoard, spell.Pos)
+	}
+
+	// A trap eats an enemy spell too.
+	g = duel(t)
+	trap := put(g, 30, 0, 0, 0, true)
+	theirs := put(g, 21, 1, 1, 0, false)
+	must(t, g, 0, Action{Type: ActMove, CardID: trap.ID, X: 1, Y: 0})
+	if theirs.OnBoard || trap.Pos != (Pos{1, 0}) {
+		t.Fatal("a trap eats an enemy spell")
+	}
+
+	// A face-down enemy monster is no meal: the spell is destroyed and the monster stays hidden.
+	g = duel(t)
+	spell = put(g, 20, 0, 0, 0, true)
+	hidden := put(g, 1, 1, 0, 1, true)
+	must(t, g, 0, Action{Type: ActMove, CardID: spell.ID, X: 0, Y: 1})
+	if spell.OnBoard || !hidden.OnBoard || !hidden.FaceDown {
+		t.Fatal("a spell moved onto a face-down monster is destroyed")
+	}
+
+	// A face-up enemy monster cannot be tried at all.
+	g = duel(t)
+	spell = put(g, 20, 0, 0, 0, true)
+	put(g, 1, 1, 0, 1, false)
+	refuse(t, g, 0, Action{Type: ActMove, CardID: spell.ID, X: 0, Y: 1})
 }

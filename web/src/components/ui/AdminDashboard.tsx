@@ -10,6 +10,7 @@ import CardsPanel, { type CardDraft } from "./CardsPanel";
 import CardLabPanel from "./CardLabPanel";
 import DeckAIPanel from "./DeckAIPanel";
 import CardScoutPanel from "./CardScoutPanel";
+import CardLibraryPanel from "./CardLibraryPanel";
 
 const ghost = " border border-white/25 px-3 py-2 text-sm hover:border-white active:border-yellow-400 disabled:opacity-40 pointer-coarse:min-h-11";
 const small = " border border-white/25 px-2 py-1 text-xs hover:border-white disabled:opacity-40 pointer-coarse:min-h-10";
@@ -25,6 +26,7 @@ const TABS = [
   { id: "lab", label: "✨ Card Lab" },
   { id: "deckai", label: "🤖 Deck AI" },
   { id: "scout", label: "🔭 Card Scout" },
+  { id: "library", label: "📚 Card Library" },
   { id: "monitoring", label: "📈 Monitoring" },
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
@@ -120,7 +122,7 @@ export default function AdminDashboard() {
   return (
     <div className="absolute inset-0 z-40 overflow-y-auto overscroll-contain bg-black/60 p-3 pt-[max(3.5rem,calc(env(safe-area-inset-top)+3rem))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] font-mono text-white">
       {/* Centred and capped, so rows stay readable on a wide monitor; the Grafana dashboards use the full width. */}
-      <div className={`mx-auto flex w-full flex-col gap-3 ${tab === "monitoring" ? "" : "max-w-5xl"}`}>
+      <div className={`mx-auto flex w-full flex-col gap-3 ${tab === "monitoring" ? "" : "max-w-7xl"}`}>
       <header className="flex flex-wrap items-center gap-2">
         <button className={ghost} onClick={() => setScreen("lobby")}>← Menu</button>
         <h1 className="mr-2 text-xl font-bold text-fuchsia-300">Admin</h1>
@@ -171,6 +173,12 @@ export default function AdminDashboard() {
       {opened.has("scout") && (
         <div hidden={tab !== "scout"}>
           <PageBoundary name="Card Scout"><CardScoutPanel token={token} active={tab === "scout"} onNotice={setNotice} /></PageBoundary>
+        </div>
+      )}
+
+      {opened.has("library") && (
+        <div hidden={tab !== "library"}>
+          <PageBoundary name="Card Library"><CardLibraryPanel token={token} active={tab === "library"} onNotice={setNotice} /></PageBoundary>
         </div>
       )}
 

@@ -62,6 +62,11 @@ func New(dataDir string, database *sql.DB, assetDir string, accounts *auth.Servi
 		return nil, err
 	}
 	s.store = st
+	if n, err := st.convertFusionDecks(s.Catalog()); err != nil {
+		return nil, fmt.Errorf("moving fusion monsters into fusion decks: %w", err)
+	} else if n > 0 {
+		log.Printf("content: moved fusion monsters into the fusion decks of %d saved decks", n)
+	}
 	return s, nil
 }
 
@@ -71,6 +76,7 @@ func (s *Service) StarterDecks() []Deck {
 	decks := slices.Clone(s.current.Load().starters)
 	for i := range decks {
 		decks[i].Cards = slices.Clone(decks[i].Cards)
+		decks[i].Fusions = slices.Clone(decks[i].Fusions)
 	}
 	return decks
 }
@@ -80,6 +86,7 @@ func (s *Service) Deck(id, userID string) (*Deck, error) {
 	for _, d := range s.current.Load().starters {
 		if d.ID == id {
 			d.Cards = slices.Clone(d.Cards)
+			d.Fusions = slices.Clone(d.Fusions)
 			return &d, nil
 		}
 	}
@@ -87,9 +94,32 @@ func (s *Service) Deck(id, userID string) (*Deck, error) {
 	if !ok || (!d.IsPublic && d.OwnerID != userID) {
 		return nil, ErrNotFound
 	}
-	d.Cards = slices.Clone(d.Cards)
+	// A card made a fusion monster since the deck was saved moves to its fusion deck.
+	d.Cards, d.Fusions = s.Catalog().ConvertDeck(d.Cards, d.Fusions)
 	d.DeckCost = s.Catalog().DeckCost(d.Cards)
 	return &d, nil
+}
+
+// PlayableDeck finds the deck a player asked for (a starter, a public deck or
+// their own), checked against the catalog as it is now, or a random starter
+// deck when they asked for none.
+func (s *Service) PlayableDeck(id, userID string) (*Deck, error) {
+	if id == "" {
+		decks := s.StarterDecks()
+		if len(decks) == 0 {
+			return nil, errors.New("there are no starter decks")
+		}
+		return &decks[rand.IntN(len(decks))], nil
+	}
+	deck, err := s.Deck(id, userID)
+	if err != nil {
+		return nil, errors.New("that deck does not exist, or is not yours to use")
+	}
+	// Decks are checked when saved; check again in case the catalog changed since.
+	if problem := CheckDeck(s.Catalog(), deck.Name, deck.LeaderNum, deck.Cards, deck.Fusions); problem != "" {
+		return nil, errors.New(problem)
+	}
+	return deck, nil
 }
 
 // Map finds a map the user may play on: a default map, a public one or their own.
@@ -335,7 +365,9 @@ type deckInput struct {
 	Name      string `json:"name"`
 	LeaderNum int    `json:"leaderNum"`
 	Cards     []int  `json:"cards"`
-	IsPublic  bool   `json:"isPublic"`
+	// Fusions is the fusion deck (see Deck.Fusions).
+	Fusions  []int `json:"fusions"`
+	IsPublic bool  `json:"isPublic"`
 	// OwnerID, on a new deck, builds it for someone else: a friend, or
 	// anyone for an administrator. Empty builds it for the caller.
 	OwnerID string `json:"ownerId"`
@@ -346,7 +378,7 @@ func (s *Service) saveDeck(w http.ResponseWriter, r *http.Request, user auth.Use
 	if !decode(w, r, &in) {
 		return
 	}
-	if problem := CheckDeck(s.Catalog(), in.Name, in.LeaderNum, in.Cards); problem != "" {
+	if problem := CheckDeck(s.Catalog(), in.Name, in.LeaderNum, in.Cards, in.Fusions); problem != "" {
 		fail(w, http.StatusBadRequest, problem)
 		return
 	}
@@ -358,7 +390,7 @@ func (s *Service) saveDeck(w http.ResponseWriter, r *http.Request, user auth.Use
 		return
 	}
 	saved, err := s.store.putDeck(Deck{
-		ID: r.PathValue("id"), Name: strings.TrimSpace(in.Name), LeaderNum: in.LeaderNum, Cards: cards,
+		ID: r.PathValue("id"), Name: strings.TrimSpace(in.Name), LeaderNum: in.LeaderNum, Cards: cards, Fusions: append([]int{}, in.Fusions...),
 		IsPublic: in.IsPublic, OwnerID: target.OwnerID, OwnerName: target.OwnerName,
 		MadeByID: target.MadeByID, MadeByName: target.MadeByName, UpdatedAt: time.Now().UTC(),
 	}, maxDecksPerPlayer)

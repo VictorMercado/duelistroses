@@ -5,6 +5,7 @@ import YugiohCard from "./YugiohCard";
 import { previewRenderCard } from "@/game/catalog";
 import { useGameStore } from "@/stores/gameStore";
 import { useRitualStore } from "@/stores/ritualStore";
+import { holdFlash } from "@/stores/activationStore";
 import type { GameEvent } from "@/net/protocol";
 
 /*
@@ -378,15 +379,28 @@ export default function RitualRites({ size, facingFor, upright, isEnemy }: {
   size: number; facingFor: (seat: number) => number; upright: number; isEnemy: (seat: number) => boolean;
 }) {
   const [rites, setRites] = useState<Rite[]>([]);
+  // The popup (and so the next step) waits for each rite's monster to land (see holdFlash).
+  const holds = useRef(new Map<string, () => void>());
 
-  useEffect(() => useGameStore.subscribe((state, previous) => {
-    if (state.eventSeq === previous.eventSeq) return;
-    const fresh = ritesOf(state.lastEvents, state.eventSeq);
-    if (!fresh.length) return;
-    // Hidden before the board renders the new state, so it never pops in early.
-    for (const rite of fresh) useRitualStore.getState().hide(rite.monster.id);
-    setRites((current) => [...current, ...fresh]);
-  }), []);
+  useEffect(() => {
+    const live = holds.current;
+    const stop = useGameStore.subscribe((state, previous) => {
+      if (state.eventSeq === previous.eventSeq) return;
+      const fresh = ritesOf(state.lastEvents, state.eventSeq);
+      if (!fresh.length) return;
+      // Hidden before the board renders the new state, so it never pops in early.
+      for (const rite of fresh) {
+        useRitualStore.getState().hide(rite.monster.id);
+        live.set(rite.key, holdFlash());
+      }
+      setRites((current) => [...current, ...fresh]);
+    });
+    return () => { stop(); live.forEach((release) => release()); live.clear(); };
+  }, []);
+  const release = (key: string) => {
+    holds.current.get(key)?.();
+    holds.current.delete(key);
+  };
 
   // Nothing stays hidden once the rites are gone (left the duel, board cleared).
   useEffect(() => () => { for (const id of useRitualStore.getState().hidden) useRitualStore.getState().show(id); }, []);
@@ -401,9 +415,13 @@ export default function RitualRites({ size, facingFor, upright, isEnemy }: {
           facing={facingFor(rite.seat)}
           upright={upright}
           isEnemy={isEnemy(rite.seat)}
-          onLanded={() => useRitualStore.getState().show(rite.monster.id)}
+          onLanded={() => {
+            useRitualStore.getState().show(rite.monster.id);
+            release(rite.key);
+          }}
           onDone={() => {
             useRitualStore.getState().show(rite.monster.id);
+            release(rite.key);
             setRites((current) => current.filter((r) => r.key !== rite.key));
           }}
         />

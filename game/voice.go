@@ -46,6 +46,10 @@ func (r *Room) setVoice(c *Client, on bool) {
 	if !r.clients[c] || c.watch.Display || c.voice == on {
 		return
 	}
+	if on && r.voiceBanned[c.User.ID] {
+		c.send(r.encode(Outgoing{T: "voice", Cid: c.id, Peers: []VoicePeer{}, Message: voiceBannedMessage}))
+		return
+	}
 	c.voice = on
 	c.voiceRoster = ""
 	if on {
@@ -55,13 +59,16 @@ func (r *Room) setVoice(c *Client, on bool) {
 		c.send(r.encode(Outgoing{T: "voice", Cid: c.id, Peers: []VoicePeer{}}))
 	}
 	r.sendVoiceRosters()
+	// The room's list of people shows who is in voice.
+	r.refreshInfo()
+	r.broadcastRoom()
 }
 
 // speaks reports whether from's voice may be heard by to: players are heard
 // by the whole room; spectators only by their own side (and administrators),
 // and not at all while the players have muted spectators.
 func (r *Room) speaks(from, to *Client) bool {
-	if from == to || !from.voice || !to.voice || from.watch.Display || to.watch.Display {
+	if from == to || !from.voice || !to.voice || from.watch.Display || to.watch.Display || r.voiceBanned[from.User.ID] {
 		return false
 	}
 	if from.seat >= 0 {

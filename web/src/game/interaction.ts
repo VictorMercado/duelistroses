@@ -1,10 +1,11 @@
 import { create } from 'zustand';
 import { selectRole, useGameStore, type Prediction } from '@/stores/gameStore';
+import { useUIStore } from '@/stores/uiStore';
 import { session } from '@/net/session';
 import { catalogCard } from '@/game/catalog';
 import { terrainAt } from '@/game/terrain';
 import { playSfx, type Sfx } from '@/game/sfx';
-import { BOARD_ROTATION, displayRotation, upOnScreen } from '@/game/orientation';
+import { BOARD_ROTATION, COMPASS_ROTATION, upOnScreen } from '@/game/orientation';
 import type { Rarity } from '@/types';
 import { setInputHandler, type InputAction, type InputDevice } from '@/input/actions';
 import type { Action, CardView, GameView, HandCardView, Pos, Selection } from '@/net/protocol';
@@ -65,6 +66,12 @@ interface InteractionState {
    * turn.
    */
   handSeat: number;
+  /**
+   * A flip or position change sent and not yet answered: the board keeps
+   * showing it as staged, so the card does not turn back while the server
+   * decides. Cleared by the answer (the state then shows it, or it was refused).
+   */
+  sentOrder: { id: number; cardId: number; flip: boolean; switchPosition: boolean; } | null;
 }
 
 export const useInteraction = create<InteractionState>(() => ({
@@ -77,6 +84,7 @@ export const useInteraction = create<InteractionState>(() => ({
   tilePreview: null,
   device: 'keyboard',
   handSeat: -1,
+  sentOrder: null,
 }));
 
 // Every way of inspecting (a card, a deck leader, the ground) opens one of the
@@ -95,9 +103,8 @@ interface Ctx {
   /**
    * How the board is turned on the screen the player looks at, in radians,
    * which is what the directions follow: their own board, or on a controller
-   * the arena display, turned as the display has it. With the display flat
-   * on a table and seat controls on, it is the player's own seat's turn
-   * again: "up" is away from their edge.
+   * the direction the server says is "up" for our seat (RoomInfo.padUp):
+   * up the display's screen, or away from our edge for a display lying flat.
    */
   facing: number;
   myTurn: boolean; choosing: boolean; /** The hand we can look at (see visibleHand). */ hand: HandCardView[]; }
@@ -127,7 +134,7 @@ function context(): Ctx | null {
   const perspective = seat >= 0 ? seat : watch;
   return {
     view, seat, perspective,
-    facing: selectRole(game) === 'controller' && !game.room?.seatControls ? displayRotation(game.room?.displayTurn ?? 0) : BOARD_ROTATION[perspective] ?? 0,
+    facing: selectRole(game) === 'controller' || (!!game.sandbox && useUIStore.getState().arenaTest) ? COMPASS_ROTATION[game.room?.padUp?.[seat] ?? 'N'] : BOARD_ROTATION[perspective] ?? 0,
     hand: visibleHand(view, seat, watch, get().handSeat),
     myTurn: playing && seat >= 0 && view.turn === seat && !view.pending,
     choosing: playing && !!view.pending && view.pending.seat === seat,
@@ -138,12 +145,11 @@ const same = (a: Pos, b: Pos) => a.x === b.x && a.y === b.y;
 const cardAt = (view: GameView, p: Pos) => view.cards.find((c) => c.x === p.x && c.y === p.y);
 const leaderAt = (view: GameView, p: Pos) => view.seats.find((s) => s.alive && s.leaderX === p.x && s.leaderY === p.y);
 
-/** A card's state on the board, as a short line ("face down · defense · spellbound 2"). */
+/** A card's state on the board, as a short line ("face down · defense · spellbound 2"); its strength is left to the card overview. */
 export function cardNote(card: CardView): string | undefined {
   if (card.hidden) return undefined;
   const parts = [card.faceDown ? 'face down' : 'face up'];
   if (catalogCard(card.num)?.kind === 'monster') parts.push(card.defense ? 'defense' : 'attack');
-  if (card.atkMod) parts.push(`${card.atkMod > 0 ? '+' : ''}${card.atkMod} power`);
   if (card.spellbound) parts.push(`spellbound${card.spellbound > 0 ? ` ${card.spellbound}` : ''}`);
   return parts.join(' · ');
 }
@@ -152,7 +158,8 @@ export function cardNote(card: CardView): string | undefined {
 function inspectCardAt(view: GameView, p: Pos): boolean {
   const card = cardAt(view, p);
   // A card hidden from us previews as its back.
-  if (card) { set({ preview: { num: card.num, atk: card.atk, def: card.def, terrain: card.terrain, note: cardNote(card), rarity: card.rarity } }); return true; }
+  // The card as printed: its strength on the field (terrain, power-ups, auras) is the card overview's to show.
+  if (card) { set({ preview: { num: card.num, note: cardNote(card), rarity: card.rarity } }); return true; }
   const leader = leaderAt(view, p);
   if (leader && leader.leaderNum >= 0) { set({ preview: { num: leader.leaderNum, note: `deck leader · ${leader.lp} LP`, leader: true } }); return true; }
   return false;
@@ -442,9 +449,11 @@ function stageOrder(card: CardView, action: 'FLIP' | 'POSITION', mode: Extract<M
  */
 function commitStaged(card: CardView, mode: Extract<Mode, { kind: 'card'; }>) {
   const after: Partial<InteractionState> = { mode: { kind: 'browse' } };
-  if (mode.switchPosition) send({ type: 'position', cardId: card.id, defense: !card.defense, flip: mode.flip || undefined }, after);
-  else if (mode.flip) send({ type: 'flip', cardId: card.id }, after);
+  let id = 0;
+  if (mode.switchPosition) id = send({ type: 'position', cardId: card.id, defense: !card.defense, flip: mode.flip || undefined }, after);
+  else if (mode.flip) id = send({ type: 'flip', cardId: card.id }, after);
   else set({ mode: { kind: 'browse' } });
+  if (id) set({ sentOrder: { id, cardId: card.id, flip: !!mode.flip, switchPosition: !!mode.switchPosition } });
 }
 
 function dispatch(action: InputAction, device: InputDevice) {
@@ -749,6 +758,13 @@ export function inspectCursorCard() {
   if (view) inspectCardAt(view, get().cursor);
 }
 
+/** Opens the 3D preview of a card on the board by its ID (the card overview in the action bar). */
+export function inspectCard(id: number) {
+  const view = useGameStore.getState().view;
+  const card = view?.cards.find((c) => c.id === id);
+  if (view && card) inspectCardAt(view, card);
+}
+
 /** The tile portal: the terrain under the cursor, full screen. */
 export function inspectCursorTile() {
   if (useGameStore.getState().view) set({ tilePreview: { ...get().cursor } });
@@ -897,6 +913,8 @@ export function startInteraction() {
     }
   });
   session.onAnswer((id, error) => {
+    const sent = get().sentOrder;
+    if (sent && (id === sent.id || (error && id === undefined))) set({ sentOrder: null });
     if (onAccept && (id === onAccept.id || (error && id === undefined))) {
       if (!error) set(onAccept.patch);
       onAccept = null;

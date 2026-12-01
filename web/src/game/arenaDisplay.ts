@@ -6,6 +6,20 @@ import { useUIStore } from '@/stores/uiStore';
 // Switching a screen to and from being the room's arena display (see
 // components/ui/ArenaDisplay.tsx).
 
+/**
+ * Whether this screen shows the board as the arena display does: it is the
+ * display, or an administrator is trying the display out in a sandbox.
+ */
+export const arenaView = (display: boolean, sandbox: boolean, arenaTest: boolean) => display || (sandbox && arenaTest);
+
+/** arenaView for the current screen, kept up to date. */
+export function useArenaView(): boolean {
+  const display = useGameStore((s) => s.display);
+  const sandbox = useGameStore((s) => !!s.sandbox);
+  const arenaTest = useUIStore((s) => s.arenaTest);
+  return arenaView(display, sandbox, arenaTest);
+}
+
 /** The room link, with ?display=1 on the display's own so a reload comes back as the display. */
 export const roomLink = (room: string, display = false) => `${window.location.origin}/?room=${encodeURIComponent(room)}${display ? '&display=1' : ''}`;
 
@@ -47,13 +61,14 @@ export function startDisplaySync() {
   let sent = '';
   const sync = () => {
     const game = useGameStore.getState();
-    if (!game.display || !game.room) { sent = ''; return; }
-    const { arenaTurn, arenaSeatControls } = useUIStore.getState();
-    const key = `${game.room.id}:${arenaTurn}:${arenaSeatControls}`;
+    const { arenaTurn, arenaSeatControls, arenaFlat, arenaTest } = useUIStore.getState();
+    if (!arenaView(game.display, !!game.sandbox, arenaTest) || !game.room) { sent = ''; return; }
+    const key = `${game.room.id}:${arenaTurn}:${arenaSeatControls}:${arenaFlat}`;
     // The room is the judge: tell it again if it ever disagrees (a reconnect, a new room).
-    if (key === sent && game.room.displayTurn === arenaTurn && game.room.seatControls === arenaSeatControls) return;
+    // It only keeps seat controls for a flat display.
+    if (key === sent && game.room.displayTurn === arenaTurn && game.room.seatControls === (arenaSeatControls && arenaFlat)) return;
     sent = key;
-    session.orient(arenaTurn, arenaSeatControls);
+    session.orient(arenaTurn, arenaSeatControls, arenaFlat);
   };
   useGameStore.subscribe(sync);
   useUIStore.subscribe(sync);

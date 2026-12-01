@@ -102,16 +102,24 @@ interface GameState {
   log: LogEntry[];
   /** LLM bots' reasoning, newest last (administrators only). */
   thoughts: Thought[];
-  /** The last few events, for one-shot effects (sound, flashes). */
+  /**
+   * The events of the step being shown now, for one-shot effects (sound,
+   * flashes, board effects). A server update's steps are published one after
+   * another as they play (see game/director), each bumping eventSeq.
+   */
   lastEvents: GameEvent[];
   eventSeq: number;
+  /** What the board showed before the update being shown now was applied. */
+  priorView: GameView | null;
 
   setStatus: (status: ConnectionStatus) => void;
   setRoom: (room: RoomInfo | null, seat?: number, watch?: number, admin?: boolean, tools?: boolean, sandbox?: SandboxInfo | null, display?: boolean) => void;
   setCursor: (cid: number, cursor: RemoteCursor | null) => void;
   setSelection: (cid: number, selection: RemoteSelection | null) => void;
-  /** A server state; `answers` is the id of our action it answers, if any. */
-  applyState: (view: GameView, events: GameEvent[], deadline: number, answers?: number) => void;
+  /** A server state; `answers` is the id of our action it answers, if any. Its events go out with publishEvents. */
+  applyState: (view: GameView, deadline: number, answers?: number) => void;
+  /** One step of what the last state set off, for the effects to play (see lastEvents). */
+  publishEvents: (events: GameEvent[]) => void;
   /** Shows a play before the server answers it. */
   predict: (prediction: Prediction) => void;
   /** Forgets the prediction (the server refused the play), back to the server's state. */
@@ -151,6 +159,7 @@ export const useGameStore = create<GameState>((set) => ({
   thoughts: [],
   lastEvents: [],
   eventSeq: 0,
+  priorView: null,
 
   setStatus: (status) => set({ status }),
   setRoom: (room, seat, watch, admin, tools, sandbox, display) => set((state) => ({ room, players: room?.seats ?? [], seat: seat ?? state.seat, watch: watch ?? state.watch, admin: admin ?? state.admin, tools: tools ?? state.tools, sandbox: sandbox === undefined ? state.sandbox : sandbox, display: display ?? state.display })),
@@ -167,7 +176,7 @@ export const useGameStore = create<GameState>((set) => ({
     if (selection && selection.kind) selections[cid] = selection; else delete selections[cid];
     return { selections };
   }),
-  applyState: (serverView, events, deadline, answers) => set((state) => {
+  applyState: (serverView, deadline, answers) => set((state) => {
     // A state that is not the answer to the predicted play keeps it drawn in.
     let prediction = state.prediction && answers !== state.prediction.actionId ? state.prediction : null;
     const predicted = prediction ? withPrediction(serverView, prediction) : null;
@@ -179,10 +188,10 @@ export const useGameStore = create<GameState>((set) => ({
       prediction,
       cards: renderCards(view),
       deadline,
-      lastEvents: events,
-      eventSeq: state.eventSeq + (events.length > 0 ? 1 : 0),
+      priorView: state.view,
     };
   }),
+  publishEvents: (events) => set((state) => (events.length ? { lastEvents: events, eventSeq: state.eventSeq + 1 } : {})),
   predict: (prediction) => set((state) => {
     const view = state.serverView && withPrediction(state.serverView, prediction);
     return view ? { view, prediction, cards: renderCards(view) } : {};
@@ -195,7 +204,7 @@ export const useGameStore = create<GameState>((set) => ({
   pushLog: (text, tone = 'info') => set((state) => ({ log: [...state.log, { id: ++logId, text, tone }].slice(-40) })),
   pushThought: (thought) => set((state) => ({ thoughts: [...state.thoughts, { id: ++logId, ...thought }].slice(-50) })),
   setLatency: (latency) => set({ latency }),
-  reset: () => set({ status: 'idle', room: null, seat: -1, watch: -1, admin: false, tools: false, sandbox: null, cursors: {}, display: false, selections: {}, view: null, serverView: null, prediction: null, cards: [], players: [], deadline: 0, log: [], thoughts: [], lastEvents: [] }),
+  reset: () => set({ status: 'idle', room: null, seat: -1, watch: -1, admin: false, tools: false, sandbox: null, cursors: {}, display: false, selections: {}, view: null, serverView: null, prediction: null, cards: [], players: [], deadline: 0, log: [], thoughts: [], lastEvents: [], priorView: null }),
 }));
 
 /** What this screen is in the room (see ScreenRole). */

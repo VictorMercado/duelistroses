@@ -30,6 +30,12 @@ const (
 	maxBotActionsPerTurn = 40
 	// How long a bot waits before each action, so people can follow the game.
 	botPace = 700 * time.Millisecond
+	// What the board takes to show each further step of an action (see
+	// Event.Beat), and a fusion chain's play-back on top, so a bot never
+	// moves again while the last move is still being shown. Capped.
+	beatShow     = 1100 * time.Millisecond
+	chainShow    = 2500 * time.Millisecond
+	maxShowDelay = 8 * time.Second
 	// A disconnected player's seat is played for them after this long.
 	absentGrace = 15 * time.Second
 	// An empty room is torn down after this long.
@@ -51,6 +57,9 @@ type Options struct {
 	Seats       []SeatSpec
 	TurnSeconds int
 	Map         *content.Map // nil for a generated map
+	// MapChoice is the map as asked for: a map id, "random" or "generate"
+	// (also when empty). A random choice is settled into Map when it is made.
+	MapChoice string
 
 	// Lobby rooms wait for their host to press start, so players can pick
 	// seats and teams first. Other rooms start as soon as every seat is full.
@@ -75,9 +84,12 @@ type slot struct {
 	Team  int
 	Kind  string
 
-	UserID   string
-	Name     string
-	guest    bool
+	UserID string
+	Name   string
+	guest  bool
+	// botKind is how a computer player was asked for: "llm", "llm:<model>",
+	// or a rule-based personality ("balanced"...).
+	botKind  string
 	DeckName string
 	deck     []int
 	leader   int // the deck leader's card number
@@ -87,21 +99,27 @@ type slot struct {
 }
 
 type SeatInfo struct {
-	Index     int    `json:"index"`
-	Team      int    `json:"team"`
-	Kind      string `json:"kind"`
-	Name      string `json:"name"`
-	UserID    string `json:"userId,omitempty"`
-	DeckName  string `json:"deckName,omitempty"`
+	Index    int    `json:"index"`
+	Team     int    `json:"team"`
+	Kind     string `json:"kind"`
+	Name     string `json:"name"`
+	UserID   string `json:"userId,omitempty"`
+	DeckName string `json:"deckName,omitempty"`
+	// BotKind is a computer player's kind: "llm", "llm:<model>" or a
+	// rule-based personality ("balanced", "aggressive"...).
+	BotKind   string `json:"botKind,omitempty"`
 	Connected bool   `json:"connected"`
 	Open      bool   `json:"open"`
 }
 
 type RoomInfo struct {
-	ID         string     `json:"id"`
-	Mode       string     `json:"mode"`
-	Size       int        `json:"size"`
-	MapName    string     `json:"mapName"`
+	ID      string `json:"id"`
+	Mode    string `json:"mode"`
+	Size    int    `json:"size"`
+	MapName string `json:"mapName"`
+	// MapChoice is the map as the host picked it: a map id, "random" or
+	// "generate" (empty means generate too), for the lobby's map picker.
+	MapChoice  string     `json:"mapChoice,omitempty"`
 	Started    bool       `json:"started"`
 	Finished   bool       `json:"finished"`
 	Spectators int        `json:"spectators"`
@@ -112,6 +130,9 @@ type RoomInfo struct {
 	HostID  string `json:"hostId,omitempty"`
 	// SpectatorsMuted is set by the players to silence spectator chat.
 	SpectatorsMuted bool `json:"spectatorsMuted"`
+	// People is everyone connected to the room, players and spectators, with
+	// what the host has allowed them.
+	People []PersonInfo `json:"people"`
 	// Pausable: nobody else plays this duel (see Room.pausable), so its one
 	// player may stop it. Paused: it is stopped, clock and bots alike.
 	Pausable bool `json:"pausable"`
@@ -122,9 +143,16 @@ type RoomInfo struct {
 	// How the display shows the board, for the phones' d-pads: DisplayTurn
 	// quarter turns from the spectators' usual view, and SeatControls when
 	// each player's "up" is away from their own edge (a display lying flat on
-	// a table, with the players around it) rather than up the screen.
+	// a table, with the players around it) rather than up the screen. Only a
+	// flat display has seat controls: a screen standing up is seen by every
+	// player from the same side.
 	DisplayTurn  int  `json:"displayTurn"`
 	SeatControls bool `json:"seatControls"`
+	// PadUp is, by seat, the board direction ("N", "E", "S" or "W") a phone's
+	// d-pad "up" moves the cursor; right is a quarter turn clockwise from it.
+	// The server decides it from how the display shows the board, and the
+	// phones follow it. N is +y, E is +x; seat 0 sits on the south edge.
+	PadUp []string `json:"padUp"`
 }
 
 // Room owns one duel. Everything that touches its state runs on its own
@@ -146,8 +174,12 @@ type Room struct {
 	botDecks []content.Deck
 	hostID   string
 	muted    bool // spectators may not chat
-	game     *engine.Game
-	rng      *rand.Rand
+	// What the host has taken from someone, by user id (see people.go).
+	chatMuted   map[string]bool
+	voiceBanned map[string]bool
+	banned      map[string]bool // removed by the host; may not come back
+	game        *engine.Game
+	rng         *rand.Rand
 
 	nextClientID int
 	seq          int // counts state messages, so a client can spot a gap
@@ -157,9 +189,9 @@ type Room struct {
 	timer    *time.Timer
 	// The turn clock: when the turn numbered turnClockTurn runs out. It is set
 	// once, when the turn begins, so actions taken during it never reset it.
-	turnClockTurn  int
-	turnClockEnds  time.Time
-	idle           *time.Timer
+	turnClockTurn int
+	turnClockEnds time.Time
+	idle          *time.Timer
 	// A paused duel waits on nothing: no clock, no bot thinking, no moves.
 	// pausedClock is what was left on the turn clock when it stopped.
 	paused         bool
@@ -181,14 +213,17 @@ type Room struct {
 	replaySaved bool
 
 	// The sandbox's settings (see Options.Sandbox): whether the controls
-	// follow the seat the game waits on, and whether cards are free.
+	// follow the seat the game waits on, whether cards are free, and
+	// whether the other side's hidden cards stay hidden.
 	follow    bool
 	unlimited bool
+	hidden    bool
 	lastActor int
 
 	// How the arena display is turned (see RoomInfo.DisplayTurn).
 	displayTurn  int
 	seatControls bool
+	displayFlat  bool
 
 	info RoomInfo // snapshot for the lobby, refreshed on every change
 }
@@ -197,6 +232,7 @@ func newRoom(id string, hub *Hub, opts Options, catalog *content.Catalog, botDec
 	r := &Room{
 		ID: id, hub: hub, opts: opts, catalog: catalog, botDecks: botDecks, hostID: opts.HostID,
 		inbox: make(chan task, 256), done: make(chan struct{}),
+		chatMuted: map[string]bool{}, voiceBanned: map[string]bool{}, banned: map[string]bool{},
 		clients: map[*Client]bool{}, rng: rand.New(rand.NewSource(time.Now().UnixNano())),
 		follow: true, unlimited: true, lastActor: -1,
 	}
@@ -225,7 +261,7 @@ func (r *Room) botKind(requested string, admin bool) string {
 
 // seatBot puts a computer player in a seat, with a starter deck.
 func (r *Room) seatBot(s *slot, kind string) {
-	s.Kind, s.UserID, s.client = KindBot, "", nil
+	s.Kind, s.UserID, s.client, s.botKind = KindBot, "", nil, kind
 	s.bot = r.hub.NewBot(kind)
 	s.Name = s.bot.Name()
 	// Two of the same model at one table need telling apart.
@@ -266,7 +302,7 @@ func (r *Room) botsOnly() bool {
 
 // openSeat empties a seat for a human to take.
 func (r *Room) openSeat(s *slot) {
-	s.Kind, s.bot, s.client = KindHuman, nil, nil
+	s.Kind, s.bot, s.client, s.botKind = KindHuman, nil, nil, ""
 	s.UserID, s.Name, s.deck, s.DeckName, s.guest, s.leader = "", "", nil, "", false, 0
 }
 
@@ -358,19 +394,20 @@ func (r *Room) Info() RoomInfo {
 
 func (r *Room) refreshInfo() {
 	info := RoomInfo{
-		ID: r.ID, Mode: r.opts.Mode, Size: r.opts.Size, MapName: "Random", Started: r.game != nil,
+		ID: r.ID, Mode: r.opts.Mode, Size: r.opts.Size, MapName: "Random", MapChoice: r.opts.MapChoice, Started: r.game != nil,
 		Lobby: r.opts.Lobby && r.game == nil, Private: r.opts.Private, HostID: r.hostID, SpectatorsMuted: r.muted,
 	}
 	if r.opts.Map != nil {
 		info.MapName = r.opts.Map.Name
 	}
 	info.Finished = r.game != nil && r.game.Phase == engine.PhaseFinished
-	info.DisplayTurn, info.SeatControls = r.displayTurn, r.seatControls
+	info.DisplayTurn, info.SeatControls = r.displayTurn, r.seatControls && r.displayFlat
+	info.PadUp = padUp(len(r.slots), info.DisplayTurn, info.SeatControls)
 	info.Pausable = r.pausable()
 	info.Paused = r.paused
 	for _, s := range r.slots {
 		info.Seats = append(info.Seats, SeatInfo{
-			Index: s.Index, Team: s.Team, Kind: s.Kind, Name: s.Name, UserID: s.UserID, DeckName: s.DeckName,
+			Index: s.Index, Team: s.Team, Kind: s.Kind, Name: s.Name, UserID: s.UserID, DeckName: s.DeckName, BotKind: s.botKind,
 			Connected: s.Kind != KindHuman || s.client != nil,
 			Open:      s.Kind == KindHuman && s.UserID == "",
 		})
@@ -383,6 +420,7 @@ func (r *Room) refreshInfo() {
 			info.Spectators++
 		}
 	}
+	info.People = r.people()
 	r.info = info
 }
 
@@ -399,6 +437,10 @@ func (r *Room) Join(c *Client, deck *content.Deck, watch Watch) {
 		spectate := watch.Set
 		if watch.Display && !r.mayDisplay(c.User.ID) {
 			c.kick(4403, "Only the host or a player in this room can make this screen its arena display")
+			return
+		}
+		if r.banned[c.User.ID] {
+			c.kick(4403, "The host removed you from this room")
 			return
 		}
 		c.seat = -1
@@ -565,7 +607,7 @@ func (r *Room) rewatch(c *Client, seat int) {
 func (r *Room) welcome(c *Client) {
 	you := &Identity{UserID: c.User.ID, Name: c.User.Name, Seat: c.seat, Watch: r.watchedSeat(c), Admin: c.seat < 0 && (c.watch.Admin || c.watch.All), Tools: c.seat >= 0 && c.User.Admin, Display: c.watch.Display}
 	if r.opts.Sandbox && c.seat >= 0 {
-		you.Sandbox = &SandboxInfo{Follow: r.follow, Unlimited: r.unlimited}
+		you.Sandbox = &SandboxInfo{Follow: r.follow, Unlimited: r.unlimited, Hidden: r.hidden}
 	}
 	c.send(r.encode(Outgoing{T: "welcome", You: you, Room: &r.info}))
 }
@@ -587,7 +629,7 @@ const (
 // only what is face up.
 func (r *Room) viewKey(c *Client) int {
 	if c.seat >= 0 {
-		if r.opts.Sandbox && c.User.Admin {
+		if r.opts.Sandbox && c.User.Admin && !r.hidden {
 			return sandboxView + c.seat
 		}
 		if c.User.Admin {
@@ -639,6 +681,10 @@ func (r *Room) chat(c *Client, text string) {
 	}
 	if len(text) > 300 {
 		text = text[:300]
+	}
+	if r.chatMuted[c.User.ID] {
+		r.refuse(c, "The host has muted you")
+		return
 	}
 	spectator := c.seat < 0
 	if spectator && r.muted {
@@ -749,17 +795,42 @@ func (r *Room) becomeDisplay(c *Client) {
 // orient records how the arena display has turned the board, so the phones'
 // d-pads move the cursor the way it looks on the display (see
 // RoomInfo.DisplayTurn). Only a display says so.
-func (r *Room) orient(c *Client, turn int, seatControls bool) {
-	if !r.clients[c] || !c.watch.Display {
+func (r *Room) orient(c *Client, turn int, seatControls, flat bool) {
+	// An administrator in a sandbox may try the display out on their own screen.
+	tester := r.opts.Sandbox && c.User.Admin && c.seat >= 0
+	if !r.clients[c] || !(c.watch.Display || tester) {
 		return
 	}
 	turn = ((turn % 4) + 4) % 4
-	if turn == r.displayTurn && seatControls == r.seatControls {
+	if turn == r.displayTurn && seatControls == r.seatControls && flat == r.displayFlat {
 		return
 	}
-	r.displayTurn, r.seatControls = turn, seatControls
+	r.displayTurn, r.seatControls, r.displayFlat = turn, seatControls, flat
 	r.refreshInfo()
 	r.broadcastRoom()
+}
+
+// screenUp is the board direction shown at the top of the display, by the
+// quarter turns (counter-clockwise) it has given the board.
+var screenUp = [4]string{"N", "E", "S", "W"}
+
+// awayFromEdge is the board direction away from each seat's own edge (see
+// engine's seatEdge: south, north, east, west).
+var awayFromEdge = [4]string{"N", "S", "W", "E"}
+
+// padUp decides each seat's d-pad "up" (see RoomInfo.PadUp): up the
+// display's screen for everyone, or with seat controls away from each
+// player's own edge of the table.
+func padUp(seats, turn int, seatControls bool) []string {
+	up := make([]string, seats)
+	for i := range up {
+		if seatControls {
+			up[i] = awayFromEdge[min(i, len(awayFromEdge)-1)]
+		} else {
+			up[i] = screenUp[turn%4]
+		}
+	}
+	return up
 }
 
 // maxTargets bounds a selection: no piece reaches more squares than this.
@@ -902,11 +973,79 @@ func (r *Room) setMode(c *Client, mode string) {
 		r.slots = r.slots[:2]
 	}
 	r.opts.Mode = mode
+	// A random map is picked again to fit the new board.
+	if r.opts.MapChoice == "random" && r.hub != nil && r.hub.Content != nil {
+		size := 7
+		if mode == "2v2" {
+			size = 9
+		}
+		r.opts.Map = r.hub.Content.RandomMap(c.User.ID, size)
+	}
 	if r.opts.Map == nil {
 		r.opts.Size = 7
 		if mode == "2v2" {
 			r.opts.Size = 9
 		}
+	}
+	r.changed()
+}
+
+// setDeck changes the deck c plays with, in its seat if it has one: any
+// player may, until the duel starts. id names a deck as the join link does
+// (empty for a random starter).
+func (r *Room) setDeck(c *Client, id string) {
+	if !r.inLobby(c, false) {
+		return
+	}
+	if r.hub == nil || r.hub.Content == nil {
+		r.refuse(c, "Decks are not available")
+		return
+	}
+	deck, err := r.hub.Content.PlayableDeck(id, c.User.ID)
+	if err != nil {
+		r.refuse(c, err.Error())
+		return
+	}
+	c.deck = deck
+	if c.seat >= 0 {
+		s := r.slots[c.seat]
+		s.deck, s.DeckName, s.leader = deck.Cards, deck.Name, deck.LeaderNum
+	}
+	r.changed()
+}
+
+// setMap changes the lobby's map: a map id, "random" for a saved map that
+// fits the board, or "generate" (or empty) for a fresh one. Host only.
+func (r *Room) setMap(c *Client, choice string) {
+	if !r.inLobby(c, true) {
+		return
+	}
+	size := 7
+	if r.opts.Mode == "2v2" {
+		size = 9
+	}
+	var chosen *content.Map
+	switch choice {
+	case "", "generate":
+	case "random":
+		if r.hub != nil && r.hub.Content != nil {
+			chosen = r.hub.Content.RandomMap(c.User.ID, size) // nil: none fits, so generate one
+		}
+	default:
+		if r.hub == nil || r.hub.Content == nil {
+			r.refuse(c, "Maps are not available")
+			return
+		}
+		found, err := r.hub.Content.Map(choice, c.User.ID)
+		if err != nil {
+			r.refuse(c, "That map does not exist, or is not yours to use")
+			return
+		}
+		chosen = found
+	}
+	r.opts.Map, r.opts.MapChoice, r.opts.Size = chosen, choice, size
+	if chosen != nil {
+		r.opts.Size = chosen.Size
 	}
 	r.changed()
 }
@@ -1119,7 +1258,8 @@ func (r *Room) adminTool(c *Client, m incoming) {
 
 // sandboxTool runs the sandbox's own controls, reporting whether m was one:
 // "control" plays another seat, "follow" turns on or off switching to the
-// seat the game waits on, and "unlimited" makes cards free or not.
+// seat the game waits on, "unlimited" makes cards free or not, and
+// "hidden" shows only what the seat being played may see.
 func (r *Room) sandboxTool(c *Client, m incoming) bool {
 	switch m.Op {
 	case "control":
@@ -1137,6 +1277,8 @@ func (r *Room) sandboxTool(c *Client, m incoming) bool {
 	case "unlimited":
 		r.unlimited = m.On
 		r.game.SetUnlimited(m.On)
+	case "hidden":
+		r.hidden = m.On
 	case "map":
 		if !r.sandboxMap(c, m) {
 			return true
@@ -1332,7 +1474,7 @@ func (r *Room) schedule() {
 		if len(r.clients) == 0 && r.botsOnly() {
 			return
 		}
-		r.think(s, s.bot, botPace)
+		r.think(s, s.bot, botPace+showTime(r.game.PendingEvents()))
 		return
 	}
 	if s.client == nil {
@@ -1374,6 +1516,23 @@ func (r *Room) schedule() {
 	})
 }
 
+// showTime is about how long the clients spend showing events beyond a
+// single step: each further beat, and each fusion chain's play-back.
+func showTime(events []engine.Event) time.Duration {
+	var d time.Duration
+	beats := map[int]bool{}
+	for _, e := range events {
+		beats[e.Beat] = true
+		if e.Type == "fusionChain" {
+			d += chainShow
+		}
+	}
+	if len(beats) > 1 {
+		d += time.Duration(len(beats)-1) * beatShow
+	}
+	return min(d, maxShowDelay)
+}
+
 // think asks a bot for the seat's next action, off the room's goroutine, and
 // applies the answer if the game has not moved on in the meantime.
 func (r *Room) think(s *slot, player bot.Bot, pace time.Duration) {
@@ -1396,7 +1555,7 @@ func (r *Room) think(s *slot, player bot.Bot, pace time.Duration) {
 		return
 	}
 
-	obs := bot.Observation{Seat: s.Index, View: r.game.ViewFor(s.Index), Legal: legal, Card: r.catalog.Card}
+	obs := bot.Observation{Seat: s.Index, View: r.game.ViewFor(s.Index), Legal: legal, Card: r.catalog.Card, Fuse: r.catalog.Fuse}
 	go func() {
 		started := time.Now()
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

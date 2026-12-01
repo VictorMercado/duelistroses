@@ -92,6 +92,14 @@ input, textarea, select, [contenteditable] {
   100% { opacity: 0; }
 }
 .destiny-banner { animation: destiny-banner 2.6s ease-out forwards; }
+/* A step announced before it plays ("FUSION"): stamped in, held a moment, gone. */
+@keyframes beat-banner {
+  0% { opacity: 0; transform: scale(1.5); letter-spacing: 0.6em; }
+  16% { opacity: 1; transform: scale(1); letter-spacing: 0.25em; }
+  78% { opacity: 1; }
+  100% { opacity: 0; transform: scale(0.96); }
+}
+.beat-banner { animation: beat-banner 1.1s ease-out forwards; }
 @keyframes activation-flash {
   0% { opacity: 0; transform: scale(0.6); }
   15% { opacity: 1; transform: scale(1.06); }
@@ -269,7 +277,7 @@ input, textarea, select, [contenteditable] {
 @keyframes lp-hit-fade { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
   .lp-hit { animation-name: lp-hit-fade; }
-  .destiny-banner { animation-name: lp-hit-fade; }
+  .destiny-banner, .beat-banner { animation-name: lp-hit-fade; }
   .activation-flash, .destroyed-flash, .cast-flash { animation-name: lp-hit-fade; }
   .cast-title { animation: none; letter-spacing: 0.2em; }
   .cast-shine, .cast-sparkle { display: none; }

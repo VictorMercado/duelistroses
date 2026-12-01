@@ -83,6 +83,8 @@ type Catalog struct {
 	Version string
 	cards   map[int]*engine.CardDef
 	recipes []recipe
+	// made is every card some recipe makes (see IsFusionCard).
+	made map[int]bool
 	// Which monsters get the ritual frame. (Fusion monsters are marked on
 	// the card itself; see engine.CardDef.Fusion.)
 	ritualMonsters map[int]bool
@@ -182,9 +184,11 @@ func buildCatalog(cardsRaw, fusionsRaw, startersRaw []byte) (*Catalog, []Deck, e
 	if err := json.Unmarshal(fusionsRaw, &catalog.recipes); err != nil {
 		return nil, nil, fmt.Errorf("fusions: %w", err)
 	}
+	catalog.made = map[int]bool{}
 	for i := range catalog.recipes {
 		catalog.recipes[i].A.index()
 		catalog.recipes[i].B.index()
+		catalog.made[catalog.recipes[i].Result] = true
 	}
 
 	cardsJSON, err := withFaces(cardsRaw, catalog, defs)
@@ -218,8 +222,10 @@ func buildCatalog(cardsRaw, fusionsRaw, startersRaw []byte) (*Catalog, []Deck, e
 	for i := range starters {
 		d := &starters[i]
 		d.IsPublic, d.Starter, d.OwnerName = true, true, "Duelist City"
+		// Built before the fusion deck existed, a starter may still hold fusion monsters.
+		d.Cards, d.Fusions = catalog.ConvertDeck(d.Cards, d.Fusions)
 		d.DeckCost = catalog.DeckCost(d.Cards)
-		if problem := CheckDeck(catalog, d.Name, d.LeaderNum, d.Cards); problem != "" {
+		if problem := CheckDeck(catalog, d.Name, d.LeaderNum, d.Cards, d.Fusions); problem != "" {
 			return nil, nil, fmt.Errorf("starter deck %q: %s", d.ID, problem)
 		}
 	}
@@ -324,6 +330,11 @@ func withFaces(cardsRaw []byte, c *Catalog, defs []*engine.CardDef) ([]byte, err
 		def := defs[i]
 		frame := c.Frame(def)
 		card["frame"], _ = json.Marshal(frame)
+		category, traits := Category(def, frame)
+		card["category"], _ = json.Marshal(category)
+		if len(traits) > 0 {
+			card["traits"], _ = json.Marshal(traits)
+		}
 		template := "textures/" + frame + "Template.png"
 		card["template"], _ = json.Marshal(template)
 		// A small WebP copy of the frame (textures/sm/), for the DOM's card tiles.
@@ -353,7 +364,10 @@ type Deck struct {
 	Name      string `json:"name"`
 	LeaderNum int    `json:"leaderNum"`
 	Cards     []int  `json:"cards"`
-	IsPublic  bool   `json:"isPublic"`
+	// Fusions is the fusion deck: the fusion monsters the deck is built to
+	// make (see MaxFusionDeck). It takes none of the 40 slots.
+	Fusions  []int `json:"fusions"`
+	IsPublic bool  `json:"isPublic"`
 	// DeckCost is worked out from the catalog whenever a deck is sent out.
 	DeckCost  int    `json:"deckCost"`
 	OwnerID   string `json:"ownerId"`
@@ -400,7 +414,7 @@ func checkName(thing, name string) string {
 }
 
 // CheckDeck says what is wrong with a deck, or "" when it is legal.
-func CheckDeck(c *Catalog, name string, leaderNum int, cards []int) string {
+func CheckDeck(c *Catalog, name string, leaderNum int, cards, fusions []int) string {
 	if problem := checkName("deck", name); problem != "" {
 		return problem
 	}
@@ -417,6 +431,9 @@ func CheckDeck(c *Catalog, name string, leaderNum int, cards []int) string {
 		if def.Locked {
 			return fmt.Sprintf("%s is locked.", def.Name)
 		}
+		if c.IsFusionCard(num) {
+			return fmt.Sprintf("%s is a fusion monster: it goes in the fusion deck, not the main deck.", def.Name)
+		}
 		if copies[num]++; copies[num] > MaxCopies {
 			return fmt.Sprintf("A deck holds at most %d copies of a card (%s).", MaxCopies, def.Name)
 		}
@@ -425,6 +442,24 @@ func CheckDeck(c *Catalog, name string, leaderNum int, cards []int) string {
 				return "A deck holds at most 1 God card."
 			}
 		}
+	}
+	if len(fusions) > MaxFusionDeck {
+		return fmt.Sprintf("A fusion deck holds at most %d fusion monsters; this one has %d.", MaxFusionDeck, len(fusions))
+	}
+	inFusions := map[int]bool{}
+	for _, num := range fusions {
+		def := c.Card(num)
+		switch {
+		case def == nil:
+			return fmt.Sprintf("Card %d does not exist.", num)
+		case !c.IsFusionCard(num):
+			return fmt.Sprintf("%s is not a fusion monster, so it cannot go in the fusion deck.", def.Name)
+		case def.Locked:
+			return fmt.Sprintf("%s is locked.", def.Name)
+		case inFusions[num]:
+			return fmt.Sprintf("The fusion deck holds one of each fusion monster (%s).", def.Name)
+		}
+		inFusions[num] = true
 	}
 	leader := c.Card(leaderNum)
 	if leader == nil || !leader.IsMonster() {

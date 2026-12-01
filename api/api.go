@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
-	"math/rand"
 	"net/http"
 	"strconv"
 	"strings"
@@ -163,6 +162,7 @@ func (s *Server) createRoom(w http.ResponseWriter, r *http.Request) {
 		opts.Seats = append(opts.Seats, game.SeatSpec{Kind: kind, BotKind: botKind})
 	}
 
+	opts.MapChoice = req.MapID
 	switch req.MapID {
 	case "", MapGenerate:
 		// The room generates a fresh map when the duel starts.
@@ -382,20 +382,5 @@ func errString(err error, fallback string) string {
 // pickDeck finds the deck a player asked for (a starter, a public deck or
 // their own), or a random starter deck when they asked for none.
 func (s *Server) pickDeck(id, userID string) (*content.Deck, error) {
-	if id == "" {
-		decks := s.Hub.Content.StarterDecks()
-		if len(decks) == 0 {
-			return nil, errors.New("there are no starter decks")
-		}
-		return &decks[rand.Intn(len(decks))], nil
-	}
-	deck, err := s.Hub.Content.Deck(id, userID)
-	if err != nil {
-		return nil, errors.New("that deck does not exist, or is not yours to use")
-	}
-	// Decks are checked when saved; check again in case the catalog changed since.
-	if problem := content.CheckDeck(s.Hub.Content.Catalog(), deck.Name, deck.LeaderNum, deck.Cards); problem != "" {
-		return nil, errors.New(problem)
-	}
-	return deck, nil
+	return s.Hub.Content.PlayableDeck(id, userID)
 }

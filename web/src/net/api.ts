@@ -37,12 +37,24 @@ export interface CatalogCard {
   abilityPending?: boolean;
   /** In the catalog but no deck may hold it yet (the Egyptian Gods). */
   locked?: boolean;
+  /** A fusion monster (drawn on the fusion frame). One a recipe makes goes in the fusion deck (see game/fusionDeck.ts). */
+  fusion?: boolean;
+  /** Its type line, worked out by the server: "Effect Monster", "Power-up Spell", "Continuous Trap"... */
+  category?: string;
+  /** The kinds and moments of its effects ("Flip", "Aura (face up in defense)", "Springs when attacked"). */
+  traits?: string[];
   /** What a spell or trap does, as the server's rules engine reads it. */
   effect?: { op: string; };
 }
 
+/** One side of a fusion recipe: a card, any of a list of cards, or any monster of a type. */
+export interface FusionMatcher { num?: number; nums?: number[]; type?: string; }
+/** A fusion recipe: a card matching `a` and one matching `b` fuse into `result`. `rule` names a recipe by types ("Dragon + Spellcaster"). */
+export interface FusionRecipe { a: FusionMatcher; b: FusionMatcher; result: number; rule?: string; }
+
+/** `fusions` is the fusion deck: the fusion monsters the deck is built to make, apart from its 40 cards. */
 export interface DeckSummary {
-  id: string; name: string; leaderNum: number; cards: number[]; deckCost: number; isPublic?: boolean;
+  id: string; name: string; leaderNum: number; cards: number[]; fusions?: number[] | null; deckCost: number; isPublic?: boolean;
   starter?: boolean; description?: string; ownerId?: string; ownerName?: string; updatedAt?: string;
   /** Who built it for its owner (a friend or an administrator); absent when the owner did. */
   madeById?: string; madeByName?: string;
@@ -50,7 +62,7 @@ export interface DeckSummary {
 /** `preset`: a default map from the server's content/data/maps.json, the same for everyone and read-only. */
 export interface MapSummary { id: string; name: string; size: number; tiles: string[]; isPublic?: boolean; ownerId?: string; ownerName: string; preset?: boolean; }
 /** ownerId, on a new deck, builds it for a friend (or anyone, for an administrator). */
-export type DeckInput = Pick<DeckSummary, 'name' | 'leaderNum' | 'cards'> & { isPublic: boolean; ownerId?: string; };
+export type DeckInput = Pick<DeckSummary, 'name' | 'leaderNum' | 'cards'> & { fusions: number[]; isPublic: boolean; ownerId?: string; };
 export type MapInput = Pick<MapSummary, 'name' | 'size' | 'tiles'> & { isPublic: boolean; };
 
 /** A failed request, with the HTTP status when the server answered (0 when it could not be reached). */
@@ -199,9 +211,13 @@ export interface ScoutState {
   intervalSeconds: number; dailyLimit: number; today: number; counts: Partial<Record<ScoutStatus, number>>;
   /** Cards not scouted yet; -1 until the scout has read the list. */
   left: number; spentUsd: number; summons: string[];
+  /** Cards waiting in the standby queue. */
+  queued: number;
 }
+/** A card an administrator picked from the card library, waiting for the scout. */
+export interface ScoutQueued { source: ScoutSource; note: string; addedBy: string; addedAt: string; }
 export const getCardScout = (token: string) =>
-  request<{ status: ScoutState; suggestions: ScoutSuggestion[]; }>(`${GAME_URL}/api/admin/scout`, {}, token);
+  request<{ status: ScoutState; suggestions: ScoutSuggestion[]; queue: ScoutQueued[]; }>(`${GAME_URL}/api/admin/scout`, {}, token);
 export const setCardScoutRunning = (token: string, running: boolean) =>
   request<void>(`${GAME_URL}/api/admin/scout/running`, { method: 'POST', body: JSON.stringify({ running }) }, token);
 export const scanCardScout = (token: string) =>
@@ -224,11 +240,40 @@ export const uploadScoutCard = (token: string, card: File, art: File | null, hin
   form.append('hint', hint);
   return request<{ id: number; }>(`${GAME_URL}/api/admin/scout/upload`, { method: 'POST', body: form }, token);
 };
+/** Where a card of the card library stands here: '' new, 'catalog' (one of its name is in the game), 'queued', or its suggestion's status. */
+export type LibraryState = '' | 'catalog' | 'queued' | ScoutStatus;
+export interface LibraryCard extends ScoutSource { state: LibraryState; note?: string; }
+export type LibraryKind = 'normal' | 'effect' | 'fusion' | 'ritual' | 'synchro' | 'xyz' | 'link' | 'pendulum' | 'spell' | 'trap';
+export type LibrarySort = 'released' | 'name' | 'atk' | 'def' | 'level';
+export interface LibraryQuery {
+  q?: string;
+  /** 1: the search also looks in the card text. */
+  text?: 1;
+  kind?: LibraryKind | ''; state?: 'new' | 'queued' | 'scouted' | 'catalog' | '';
+  attribute?: string; race?: string;
+  levelMin?: number; levelMax?: number; atkMin?: number; defMin?: number;
+  sort?: LibrarySort; desc?: 1; offset?: number; limit?: number;
+}
+/** A page of matching cards, with every attribute and race in the card database for the filters. */
+export interface LibraryPage { total: number; cards: LibraryCard[]; attributes: string[]; races: string[]; }
+/** A page of every Yu-Gi-Oh card (the outside card database), for the admin card library. */
+export const getCardLibrary = (token: string, query: LibraryQuery) => {
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== '') params.set(k, String(v));
+  return request<LibraryPage>(`${GAME_URL}/api/admin/scout/library?${params}`, {}, token);
+};
+/** A card library picture, kept by the server (images cannot send the token as a header). */
+export const libraryImage = (token: string, id: number, size: 'small' | 'large') =>
+  `${GAME_URL}/api/admin/scout/image/${id}?size=${size}&token=${encodeURIComponent(token)}`;
+export const queueForScout = (token: string, sourceId: number, note: string) =>
+  request<void>(`${GAME_URL}/api/admin/scout/queue`, { method: 'POST', body: JSON.stringify({ sourceId, note }) }, token);
+export const unqueueForScout = (token: string, sourceId: number) =>
+  request<void>(`${GAME_URL}/api/admin/scout/queue/${sourceId}`, { method: 'DELETE' }, token);
 export const retryScoutedAssets = (token: string, id: number) =>
   request<void>(`${GAME_URL}/api/admin/scout/${id}/assets`, { method: 'POST' }, token);
 
 // --- game server: deck assistant (Claude builds decks) ---
-export interface DeckProposal { name: string; leaderNum: number; cards: number[]; summary: string; deckCost: number; fusions: number; }
+export interface DeckProposal { name: string; leaderNum: number; cards: number[]; summary: string; deckCost: number; fusions: number; fusionDeck?: number[] | null; }
 export interface DeckAssistantReply { session: string; model: string; text: string; proposals: DeckProposal[]; steps: string[]; }
 /** models comes only for administrators, who may pick one per conversation. */
 export const getDeckAssistant = (token: string) =>
@@ -320,7 +365,7 @@ export const loadRarity = (token: string) =>
 const json = (method: string, body: unknown): RequestInit => ({ method, body: JSON.stringify(body) });
 /** `fresh` revalidates with the server instead of taking the browser's cached copy. */
 export const loadCatalog = (fresh = false) =>
-  request<{ version: string; cards: CatalogCard[]; }>(`${GAME_URL}/api/cards`, fresh ? { cache: 'no-cache' } : {});
+  request<{ version: string; cards: CatalogCard[]; fusions: FusionRecipe[]; }>(`${GAME_URL}/api/cards`, fresh ? { cache: 'no-cache' } : {});
 export const starterDecks = () => request<DeckSummary[]>(`${GAME_URL}/api/decks/starter`);
 export const myDecks = (token: string) => request<DeckSummary[]>(`${GAME_URL}/api/decks`, {}, token);
 /** Decks we built for other people. */

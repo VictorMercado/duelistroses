@@ -151,7 +151,7 @@ func (s *Scout) readUpload(id int64, feedback string) {
 		anthropic.NewImageBlockBase64("image/jpeg", base64.StdEncoding.EncodeToString(data)),
 		anthropic.NewTextBlock(b.String()),
 	}
-	finish(s.adapt(ctx, first, true))
+	finish(s.adapt(ctx, first, nil))
 }
 
 // uploadedArt is the art an accepted upload is drawn with: the art dropped

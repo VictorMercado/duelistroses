@@ -87,6 +87,9 @@ func (g *Game) TakeEvents() []Event {
 	return ev
 }
 
+// PendingEvents is what TakeEvents would hand over now, left in place.
+func (g *Game) PendingEvents() []Event { return g.events }
+
 // fighting is the events that end a standoff (see Game.QuietTurns).
 var fighting = map[string]bool{"attack": true, "damage": true, "destroyed": true, "eliminated": true, "control": true}
 
@@ -94,7 +97,16 @@ func (g *Game) emit(e Event) {
 	if fighting[e.Type] {
 		g.QuietTurns = 0
 	}
+	e.Beat = g.beat
 	g.events = append(g.events, e)
+}
+
+// nextBeat starts a new step of the story (see Event.Beat): what is emitted
+// from now on is shown after what came before.
+func (g *Game) nextBeat() {
+	if g.beatHold == 0 {
+		g.beat++
+	}
 }
 
 func (g *Game) InBounds(p Pos) bool {
@@ -210,6 +222,19 @@ var typeTerrain = map[string]struct{ strong, weak []string }{
 }
 
 const terrainSwing = 500
+
+// TerrainSwing is what a terrain adds to (or takes from) a monster's ATK and DEF.
+const TerrainSwing = terrainSwing
+
+// MonsterTypes lists every monster type that terrain treats differently, sorted.
+func MonsterTypes() []string {
+	out := make([]string, 0, len(typeTerrain))
+	for t := range typeTerrain {
+		out = append(out, t)
+	}
+	sort.Strings(out)
+	return out
+}
 
 func contains(list []string, v string) bool {
 	for _, item := range list {

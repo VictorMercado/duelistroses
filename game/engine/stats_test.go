@@ -28,7 +28,7 @@ func TestStatsCreditWhoeverCausedIt(t *testing.T) {
 
 	// A trap's kill belongs to the trap's owner, though it springs on the mover's turn.
 	g = duel(t)
-	put(g, 30, 1, 1, 1, true)
+	put(g, 30, 1, 1, 0, true)
 	walker := put(g, 1, 0, 0, -1, false)
 	must(t, g, 0, Action{Type: ActMove, CardID: walker.ID, X: 0, Y: 0})
 	if s := g.Seats[1].Stats; s.CardsDestroyed != 1 || s.TrapsSprung != 1 {

@@ -366,7 +366,7 @@ func (a *Arena) play(ctx context.Context, job *ArenaJob, i int, catalog *content
 
 		action := engine.Action{Type: engine.ActEndTurn}
 		if turnActions <= maxBotActionsPerTurn || g.Pending != nil {
-			obs := bot.Observation{Seat: actor, View: g.ViewFor(actor), Legal: legal, Card: catalog.Card}
+			obs := bot.Observation{Seat: actor, View: g.ViewFor(actor), Legal: legal, Card: catalog.Card, Fuse: catalog.Fuse}
 			d := players[actor].Choose(ctx, obs)
 			if ctx.Err() != nil {
 				break

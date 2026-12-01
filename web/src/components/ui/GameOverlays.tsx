@@ -4,13 +4,13 @@ import { create } from "zustand";
 import { selectCanPause, selectPerspective, useGameStore } from "@/stores/gameStore";
 import { useSessionStore } from "@/stores/sessionStore";
 import { cardArt, catalogCard, HIDDEN_NUM } from "@/game/catalog";
-import { closeTilePreview, commitPicked, graveRarity, graveyardOf, handOwner, visibleHand, inspectCursorCard, inspectCursorTile, pointChoice, pointGraveCard, pointGraveyard, pointHand, press, selectChoice, stagedDefense, useInteraction, type Mode } from "@/game/interaction";
+import { closeTilePreview, commitPicked, graveRarity, graveyardOf, handOwner, visibleHand, inspectCard, inspectCursorCard, inspectCursorTile, pointChoice, pointGraveCard, pointGraveyard, pointHand, press, selectChoice, stagedDefense, useInteraction, type Mode } from "@/game/interaction";
 import { GLYPHS } from "@/input/actions";
 import { keyFor } from "@/input/keyboard";
 import { session } from "@/net/session";
 import { useReplaying } from "@/net/replay";
 import CardFace from "./CardFace";
-import { buttonColor, hintsFor, terrainOf, trackBarHeight, type Hint } from "@/game/hints";
+import { buttonColor, hintsFor, isGraveChoice, terrainOf, trackBarHeight, type Hint } from "@/game/hints";
 import { ASSET_URL, MONSTER_KINDS, NEGATIVE_TERRAIN, POSITIVE_TERRAIN } from "@/const";
 import type { TerrainType } from "@/types";
 import ExodiaOverlay from "./ExodiaOverlay";
@@ -122,8 +122,14 @@ export function FocusPortals() {
         <span className="block truncate border-t-2 border-yellow-700 px-1.5 py-1 text-left text-[11px] font-bold text-yellow-400 sm:text-xs">{terrain.name}</span>
       </button>
       {num !== undefined && (
-        <button onClick={inspectCursorCard} className={`${PORTAL} w-20 p-1 sm:w-24 md:w-28 [@media(max-height:500px)]:w-16`} aria-label={card ? "Card details" : "Deck leader details"}>
-          {card ? <CardFace num={num} atk={card.atk} def={card.def} terrain={card.terrain} rarity={card.rarity} /> : <img src={cardArt(num).art} alt="" draggable={false} className="aspect-square w-full object-cover" />}
+        <button onClick={inspectCursorCard} className={`${PORTAL} w-20 sm:w-24 md:w-28 [@media(max-height:500px)]:w-16 ${card ? "p-1" : ""}`} aria-label={card ? "Card details" : "Deck leader details"}>
+          {card ? <CardFace num={num} atk={card.atk} def={card.def} terrain={card.terrain} rarity={card.rarity} /> : (
+            // A deck leader: its art, captioned like the terrain window beside it.
+            <>
+              <img src={cardArt(num).art} alt="" draggable={false} className="aspect-square w-full object-cover" />
+              <span className="block truncate border-t-2 border-yellow-700 px-1.5 py-1 text-left text-[11px] font-bold text-yellow-400 sm:text-xs">Leader</span>
+            </>
+          )}
         </button>
       )}
     </div>
@@ -171,39 +177,101 @@ export const GRADIENT_ENEMY = "bg-[linear-gradient(to_bottom,#3a1010,#8a2a2a_50%
 const BAR_MINE = `border-yellow-600/80 ${GRADIENT_MINE}`;
 const BAR_ENEMY = `border-yellow-600/80 ${GRADIENT_ENEMY}`;
 
-/** One stat in the strength chip, green or red when the terrain changes it. */
-function StatAt({ label, value, base }: { label: string; value: number; base: number; }) {
+const TONE: Record<string, string> = {
+  buff: "border-emerald-400/50 bg-emerald-900/60 text-emerald-200",
+  debuff: "border-rose-400/50 bg-rose-900/60 text-rose-200",
+  info: "border-white/20 bg-white/10 text-white/80",
+  trait: "border-sky-400/40 bg-sky-900/50 text-sky-200",
+};
+
+const titleCase = (s: string) => s.replace(/(^|[-\s])\w/g, (c) => c.toUpperCase()).replace(/-/g, " ");
+
+/** ATK or DEF in the overview: green or red, with the change, when it differs from `base`. */
+function Stat({ label, value, base }: { label: string; value: number; base: number; }) {
   const diff = value - base;
-  const tone = diff > 0 ? "text-emerald-300" : diff < 0 ? "text-rose-300" : "text-white";
+  const color = diff > 0 ? "text-emerald-300" : diff < 0 ? "text-rose-300" : "text-white";
   return (
-    <span className="whitespace-nowrap">
-      <span className="text-white/60">{label}</span> <b className={`tabular-nums ${tone}`}>{value}</b>
-      {diff !== 0 && <span className={`ml-0.5 text-[10px] ${tone}`}>({diff > 0 ? "+" : ""}{diff})</span>}
+    <span className="flex items-baseline justify-end gap-1 whitespace-nowrap">
+      <span className="text-[10px] text-white/60">{label}</span>
+      <b className={`tabular-nums ${color}`}>{value}</b>
+      {diff !== 0 && <span className={`text-[10px] ${color}`}>{diff > 0 ? "+" : ""}{diff}</span>}
     </span>
   );
 }
 
 /**
- * The picked-up monster's ATK and DEF on the square under the cursor, so a
- * move onto terrain it is weak on shows before it is made. The numbers come
- * from the server (each card's terrain favours are its business); the change
- * shown is against where the monster stands now.
+ * The card in focus at a glance, in one box at the top of the action bar:
+ * whose it is, what sort of card (its type line and the kinds of effect it
+ * has), its ATK and DEF against the printed card, and everything affecting it
+ * on the field (spellbound, power-ups, auras, terrain). Any card on the board,
+ * ours or the enemy's, is one tap away. With one of our monsters picked up,
+ * the strength shown is on the square under the cursor, so a move onto
+ * terrain it is weak on shows before it is made. Tapping it opens the inspector.
  */
-export function StrengthChip({ mode }: { mode: Mode; }) {
+export function CardOverview({ mode }: { mode: Mode; }) {
   const cursor = useInteraction((s) => s.cursor);
   const view = useGameStore((s) => s.view);
-  if (!view || mode.kind !== "card") return null;
-  const card = view.cards.find((c) => c.id === mode.cardId);
-  if (!card || card.hidden || catalogCard(card.num)?.kind !== "monster") return null;
+  const perspective = useGameStore(selectPerspective);
+  if (!view || (mode.kind !== "browse" && mode.kind !== "card")) return null;
+  const card = mode.kind === "card" ? view.cards.find((c) => c.id === mode.cardId) : view.cards.find((c) => c.x === cursor.x && c.y === cursor.y);
+  if (!card) return null;
+
+  const def = card.hidden ? undefined : catalogCard(card.num);
+  const myTeam = view.seats[perspective]?.team;
+  const whose = card.owner === perspective ? "Yours" : view.seats[card.owner]?.team === myTeam ? "Ally" : "Enemy";
+  const monster = def?.kind === "monster";
+  const name = def?.name ?? "Face-down card";
+
+  // The type line: "Effect Monster · Dragon · Light · ★8", or what little we know of a hidden card.
+  const typeLine = def
+    ? [def.category ?? titleCase(def.kind), ...(monster ? [def.type && titleCase(def.type), def.attribute && titleCase(def.attribute), def.level ? `★${def.level}` : ""] : [])].filter(Boolean).join(" · ")
+    : [card.class && titleCase(card.class), card.type && titleCase(card.type)].filter(Boolean).join(" · ") || "Unknown: attack it or flip it to find out";
+
+  // Strength where it stands, or (picked up) on the square under the cursor.
   const half = Math.floor(view.size / 2);
-  const terrainName = view.tiles[(cursor.y + half) * view.size + (cursor.x + half)] ?? "normal";
-  const there = view.legal?.strength?.[card.id]?.[terrainName] ?? { atk: card.atk, def: card.def };
+  const tileAt = (x: number, y: number) => view.tiles[(y + half) * view.size + (x + half)] ?? "normal";
+  const aiming = mode.kind === "card" && (cursor.x !== card.x || cursor.y !== card.y);
+  const ground = aiming ? tileAt(cursor.x, cursor.y) : tileAt(card.x, card.y);
+  const there = (aiming && view.legal?.strength?.[card.id]?.[ground]) || { atk: card.atk, def: card.def };
+  // What that ground adds: the strength there, less the strength without the current square's bonus.
+  const bonus = aiming ? there.atk - (card.atk - (card.terrain ?? 0)) : card.terrain ?? 0;
+
+  // Short labels, the full sentence on hover; `kind` is for the icons that will replace the labels.
+  const chips: { kind: string; label: string; detail: string; tone: string; }[] = [];
+  for (const t of def?.traits ?? []) chips.push({ kind: "trait", label: t, detail: t, tone: "trait" });
+  if (monster && bonus) {
+    const amount = `${bonus > 0 ? "+" : ""}${bonus}`;
+    const name = terrainOf(ground).name;
+    chips.push({ kind: "terrain", label: `${aiming ? "→ " : ""}${name} ${amount}`, detail: `${amount} ATK/DEF ${aiming ? "moving onto" : "on"} ${name}`, tone: bonus > 0 ? "buff" : "debuff" });
+  }
+  for (const st of card.status ?? []) chips.push(st);
+  if (card.acted && card.owner === view.turn && !card.spellbound) chips.push({ kind: "acted", label: "Acted", detail: "Done this turn", tone: "info" });
+
   return (
-    <div className="col-span-full flex min-h-9 items-center justify-center gap-2 border border-white/20 bg-black/60 px-2.5 py-1 sm:shrink-0" title={`On ${terrainOf(terrainName).name}`}>
-      <StatAt label="ATK" value={there.atk} base={card.atk} />
-      <StatAt label="DEF" value={there.def} base={card.def} />
-      <span className="truncate text-[10px] text-white/50">{terrainOf(terrainName).name}</span>
-    </div>
+    <button
+      onClick={() => inspectCard(card.id)}
+      className="col-span-full flex min-w-0 items-start gap-2 border border-white/20 bg-black/60 px-2.5 py-1.5 text-left hover:border-yellow-400 sm:w-full"
+      aria-label={`${name}: details`}
+    >
+      <span className="flex min-w-0 flex-1 flex-col gap-1">
+        <span className="flex min-w-0 items-center gap-2">
+          <span className={`shrink-0 px-1 text-[10px] font-bold uppercase ${whose === "Enemy" ? "bg-rose-800/80" : "bg-emerald-800/80"}`}>{whose}</span>
+          <span className="truncate font-bold text-yellow-200">{name}</span>
+        </span>
+        <span className="truncate text-[10px] text-white/60">{typeLine}</span>
+        {chips.length > 0 && (
+          <span className="flex flex-wrap gap-0.5">
+            {chips.map((c, i) => <span key={i} data-kind={c.kind} title={c.detail} className={`whitespace-nowrap border px-1 py-px text-[9px] leading-tight ${TONE[c.tone] ?? TONE.info}`}>{c.label}</span>)}
+          </span>
+        )}
+      </span>
+      {monster && (
+        <span className="flex shrink-0 flex-col items-end border-l border-white/15 pl-2">
+          <Stat label="ATK" value={there.atk} base={def?.atk ?? there.atk} />
+          <Stat label="DEF" value={there.def} base={def?.def ?? there.def} />
+        </span>
+      )}
+    </button>
   );
 }
 
@@ -248,7 +316,7 @@ export function ActionBar() {
       className={`absolute inset-x-[max(0.375rem,env(safe-area-inset-left))] bottom-(--hud-bottom) z-40 mx-auto grid sm:max-w-2xl grid-cols-(--cols) gap-1 border p-1.5 font-mono text-[11px] text-white transition-[opacity,background] sm:flex sm:flex-wrap sm:justify-center sm:gap-1.5 sm:text-xs ${enemyTurn ? BAR_ENEMY : BAR_MINE} ${busy ? "opacity-50" : ""}`}
       style={{ "--cols": `repeat(${columns}, minmax(0, 1fr))` } as React.CSSProperties}
     >
-      <StrengthChip mode={mode} />
+      <CardOverview mode={mode} />
       {hints.map(([action, text]) => (
         <button
           key={action}
@@ -394,16 +462,13 @@ export function HandView() {
   );
 }
 
-/** True when a pending choice is one of graveyard cards: it is answered in the graveyard view. */
-const isGraveChoice = (pending: { options?: { from?: number; }[]; } | undefined) =>
-  !!pending?.options?.length && pending.options.every((o) => o.from !== undefined);
 
 /**
  * The graveyards: browsed at any time (a tab per seat, newest card first), and
  * where a monster to revive is chosen. While choosing, the cards that can be
  * revived are lit and the rest dimmed.
  */
-export function GraveyardView() {
+export function GraveyardView({ inline = false }: { inline?: boolean; }) {
   const mode = useInteraction((s) => s.mode);
   const choiceIndex = useInteraction((s) => s.choiceIndex);
   const view = useGameStore((s) => s.view);
@@ -429,7 +494,10 @@ export function GraveyardView() {
   const current = cards[selected];
 
   return (
-    <div className="absolute inset-x-0 bottom-[calc(var(--bar-h)+var(--hud-bottom))] z-50 flex flex-col items-center gap-2 bg-gradient-to-t from-black via-black/95 to-black/70 px-2 pb-3 pt-4 font-mono text-xs text-white">
+    // `inline`: a phone controller's, filling its screen in place of the d-pad, scrolled and tapped by touch.
+    <div className={inline
+      ? "flex min-h-0 flex-1 flex-col items-center gap-2 border border-white/15 bg-black/60 px-2 pb-3 pt-3 font-mono text-xs text-white"
+      : "absolute inset-x-0 bottom-[calc(var(--bar-h)+var(--hud-bottom))] z-50 flex flex-col items-center gap-2 bg-gradient-to-t from-black via-black/95 to-black/70 px-2 pb-3 pt-4 font-mono text-xs text-white"}>
       {choosing ? <p className="font-bold text-yellow-200">{pending.prompt}</p> : <p className="font-bold text-white/80">Graveyard</p>}
       <div className="flex max-w-full gap-1 overflow-x-auto [scrollbar-width:none]">
         {view.seats.map((s) => {
@@ -452,7 +520,9 @@ export function GraveyardView() {
       {total === 0 ? (
         <p className="py-6 text-white/50">Empty.</p>
       ) : (
-        <div className="grid max-h-[40dvh] w-full max-w-3xl grid-cols-5 gap-1.5 overflow-y-auto p-1 sm:grid-cols-7 md:grid-cols-8 [@media(max-height:500px)]:max-h-[28dvh] [@media(max-height:500px)]:grid-cols-10">
+        <div className={inline
+          ? "grid min-h-0 w-full flex-1 grid-cols-4 content-start gap-1.5 overflow-y-auto overscroll-contain p-1"
+          : "grid max-h-[40dvh] w-full max-w-3xl grid-cols-5 gap-1.5 overflow-y-auto p-1 sm:grid-cols-7 md:grid-cols-8 [@media(max-height:500px)]:max-h-[28dvh] [@media(max-height:500px)]:grid-cols-10"}>
           {cards.map((num, index) => {
             const choice = choosing ? optionAt(index) : -1;
             const off = choosing && choice < 0;
@@ -652,12 +722,12 @@ export function ThoughtList() {
 /** Every hand and what is left of every deck: for administrators, and for watchers of a Claude-only duel. */
 export function AdminPanel() {
   const reveal = useGameStore((s) => s.view?.reveal);
-  const room = useGameStore((s) => s.room);
   const admin = useSessionStore((s) => !!s.user?.admin);
+  // An administrator with the test tools finds this in them (see TestTools), all in one place.
+  const inTools = useGameStore((s) => s.tools && s.view?.phase === "playing");
   const [open, setOpen] = useState(true);
   const [decks, setDecks] = useState(false);
-  if (!reveal) return null;
-  const names = (nums: number[]) => nums.map((num) => catalogCard(num)?.name ?? `#${num}`);
+  if (!reveal || inTools) return null;
   return (
     <div className="absolute left-2 top-24 z-30 max-h-[55dvh] w-[min(20rem,calc(100vw-1rem))] overflow-y-auto border border-fuchsia-400/50 bg-black/80 p-2 font-mono text-[11px] text-white">
       <p className="flex items-center justify-between font-bold text-fuchsia-300">
@@ -667,7 +737,20 @@ export function AdminPanel() {
           <button className="border border-white/20 px-1" onClick={() => setOpen(!open)}>{open ? "−" : "+"}</button>
         </span>
       </p>
-      {open && reveal.hands.map((hand, seat) => (
+      {open && <RevealList decks={decks} />}
+    </div>
+  );
+}
+
+/** Every seat's hand and, with `decks`, what is left of its deck in draw order. Needs a view with nothing hidden. */
+export function RevealList({ decks }: { decks: boolean; }) {
+  const reveal = useGameStore((s) => s.view?.reveal);
+  const room = useGameStore((s) => s.room);
+  if (!reveal) return null;
+  const names = (nums: number[]) => nums.map((num) => catalogCard(num)?.name ?? `#${num}`);
+  return (
+    <>
+      {reveal.hands.map((hand, seat) => (
         <div key={seat} className="mt-1 border-t border-white/10 pt-1">
           <p className="text-yellow-200">{room?.seats[seat]?.name || `Seat ${seat + 1}`} · hand</p>
           <p className="text-white/80">{names(hand.map((card) => card.num)).join(", ") || "empty"}</p>
@@ -679,7 +762,7 @@ export function AdminPanel() {
           )}
         </div>
       ))}
-    </div>
+    </>
   );
 }
 
@@ -718,7 +801,10 @@ export function GameOver({ onLeave }: { onLeave: () => void; }) {
   const myTeam = view.seats[perspective]?.team;
   const title = view.winnerTeam === -1 ? "Draw" : perspective < 0 ? `Team ${view.winnerTeam + 1} wins` : view.winnerTeam === myTeam ? "Victory" : "Defeat";
   return (
-    <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/75 font-mono text-white">
+    // Sits high on the screen rather than centred: the free space
+    // splits 1:4 above and below, so it never runs off a short screen.
+    <div className="absolute inset-0 z-50 flex flex-col items-center bg-black/75 font-mono text-white">
+      <div className="flex-1" />
       <div className="mx-4 border border-yellow-500/60 bg-zinc-900 px-6 py-8 text-center sm:px-10">
         <p className={`mb-1 text-4xl font-bold ${title === "Defeat" ? "text-rose-400" : "text-yellow-300"}`}>{title}</p>
         <p className="mb-6 text-xs text-white/60">after {view.round ?? view.turnCount} {(view.round ?? view.turnCount) === 1 ? "round" : "rounds"} · LP {view.seats.map((s) => s.lp).join(" / ")}</p>
@@ -727,6 +813,7 @@ export function GameOver({ onLeave }: { onLeave: () => void; }) {
           <button className="border border-white/30 px-4 py-2 hover:border-white pointer-coarse:py-3" onClick={onLeave}>Leave</button>
         </div>
       </div>
+      <div className="flex-[4]" />
     </div>
   );
 }

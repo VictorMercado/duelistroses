@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { playSfx } from "@/game/sfx";
 import { useMenuStore, type LobbyTab } from "@/stores/menuStore";
 import MenuTabs from "./MenuTabs";
@@ -19,13 +20,37 @@ import { ensureCatalog, mainMonsterType } from "@/game/catalog";
 import { preloadCards } from "@/game/preload";
 import { ReplayList } from "./Replays";
 import { watchReplay } from "@/net/replay";
+import RoomPeople from "./RoomPeople";
+import { ClankerConfig } from "./Clanker";
+import { clankerSeat } from "@/game/clanker";
 
 // Map choices the server understands besides a map id. The picker's empty value means RANDOM_MAP.
 const RANDOM_MAP = "random";
 const GENERATE_MAP = "generate";
 
+/** The map picker's choices: random, generated, then the default and player maps. */
+function MapOptions({ maps }: { maps: MapSummary[] | null; }) {
+  return (
+    <>
+      <option value="">Random</option>
+      <option value={GENERATE_MAP}>Generate new</option>
+      {(maps ?? []).some((map) => map.preset) && (
+        <optgroup label="Default maps">
+          {maps!.filter((map) => map.preset).map((map) => <option key={map.id} value={map.id} title={`${map.size}×${map.size}`}>{map.name}</option>)}
+        </optgroup>
+      )}
+      {(maps ?? []).some((map) => !map.preset) && (
+        <optgroup label="Player maps">
+          {maps!.filter((map) => !map.preset).map((map) => <option key={map.id} value={map.id} title={`${map.size}×${map.size} by ${map.ownerName}`}>{map.name}</option>)}
+        </optgroup>
+      )}
+    </>
+  );
+}
+
 const field = "w-full  border border-white/20 bg-black/60 px-3 py-2 text-sm text-white outline-none focus:border-yellow-400";
 const button = " bg-yellow-600 px-4 py-2 text-sm font-bold text-black hover:bg-yellow-500 disabled:opacity-40 pointer-coarse:min-h-11";
+const leaveButton = "bg-rose-700 px-4 py-2 text-sm font-bold text-white hover:bg-rose-600 active:bg-rose-500 pointer-coarse:min-h-11";
 const ghost = " border border-white/25 px-3 py-2 text-sm hover:border-white active:border-yellow-400 disabled:opacity-40 pointer-coarse:min-h-11";
 
 function SignIn() {
@@ -78,61 +103,19 @@ function SignIn() {
 }
 
 /**
- * `battle` setups seat only Claudes, each with its own model, and you watch with nothing hidden.
- * `spectate` setups seat only rule-based bots, started at once, and you watch them the same way.
+ * A way to play against (or watch) Clankers, the computer players. Each seat
+ * is you or a Clanker; picking a mode opens its setup (ModeSetup), where every
+ * Clanker is made the rule-based bot or Claude before the duel starts. With
+ * no seat of yours, you watch with nothing hidden.
  */
-type Setup = { label: string; note: string; mode: "1v1" | "2v2"; seats: string[]; llm?: boolean; lobby?: boolean; battle?: boolean; spectate?: boolean; };
+type GameMode = { label: string; note: string; mode: "1v1" | "2v2"; seats: ("you" | "clanker")[]; };
 
-const SETUPS: Setup[] = [
-  { label: "Duel a bot", note: "1v1 against the rule-based bot", mode: "1v1", seats: ["human", "bot"] },
-  { label: "Duel Claude", note: "1v1 against an LLM", mode: "1v1", seats: ["human", "bot:llm"], llm: true },
-  { label: "2v2 with Claude", note: "you + Claude against two bots", mode: "2v2", seats: ["human", "bot", "bot:llm", "bot"], llm: true },
-  { label: "2v2, all LLM", note: "you + Claude against two Claudes", mode: "2v2", seats: ["human", "bot:llm", "bot:llm", "bot:llm"], llm: true },
-  { label: "Claude vs Claude", note: "watch two LLMs duel 1v1; pick each model", mode: "1v1", seats: ["bot:llm", "bot:llm"], llm: true, battle: true },
-  { label: "2v2 Claude battle", note: "watch four LLMs fight 2v2; pick each model", mode: "2v2", seats: ["bot:llm", "bot:llm", "bot:llm", "bot:llm"], llm: true, battle: true },
-  { label: "Bot vs Bot", note: "watch two rule-based bots duel 1v1", mode: "1v1", seats: ["bot", "bot"], spectate: true },
-  { label: "2v2 bot battle", note: "watch four rule-based bots fight 2v2", mode: "2v2", seats: ["bot", "bot", "bot", "bot"], spectate: true },
-  { label: "Open a lobby", note: "invite friends, pick teams, 1v1 or 2v2", mode: "1v1", seats: ["human", "human"], lobby: true },
+const MODES: GameMode[] = [
+  { label: "Duel a Clanker", note: "1v1 against a computer player", mode: "1v1", seats: ["you", "clanker"] },
+  { label: "2v2 with a Clanker", note: "you and a Clanker partner against two Clankers", mode: "2v2", seats: ["you", "clanker", "clanker", "clanker"] },
+  { label: "Clanker battle", note: "watch two Clankers duel 1v1", mode: "1v1", seats: ["clanker", "clanker"] },
+  { label: "2v2 Clanker battle", note: "watch four Clankers fight 2v2", mode: "2v2", seats: ["clanker", "clanker", "clanker", "clanker"] },
 ];
-
-/** LLM seats name the chosen model: "bot:llm" becomes "bot:llm:<model>". */
-const withModel = (seats: string[], model: string) => seats.map((seat) => (seat === "bot:llm" && model ? `bot:llm:${model}` : seat));
-
-/** Rule-based seats take the personality an administrator chose: "bot" becomes "bot:aggressive"... The server ignores it from anyone else. */
-const withStyle = (seats: string[], style: BotStyle) => seats.map((seat) => (seat === "bot" && style ? `bot:${style}` : seat));
-
-const BOT_STYLES: { id: BotStyle; label: string; note: string; }[] = [
-  { id: "", label: "Random", note: "a surprise each duel" },
-  { id: "balanced", label: "Balanced", note: "plays what looks best" },
-  { id: "aggressive", label: "Aggressive", note: "leader charges, attacks fast" },
-  { id: "builder", label: "Builder", note: "builds a field, then attacks" },
-  { id: "defensive", label: "Defensive", note: "walls up and counters" },
-];
-
-/** Which personality the rule-based bots play with: an administrator's choice only. Buttons, not a select, so it is one tap on a phone. */
-function BotStylePicker() {
-  const style = useSessionStore((s) => s.botStyle);
-  const setBotStyle = useSessionStore((s) => s.setBotStyle);
-  return (
-    <div className="text-xs text-white/60">
-      <p className="mb-1">Bot personality</p>
-      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3" role="radiogroup" aria-label="Bot personality">
-        {BOT_STYLES.map((s) => (
-          <button
-            key={s.id}
-            role="radio"
-            aria-checked={style === s.id}
-            onClick={() => setBotStyle(s.id)}
-            className={`border px-2 py-1.5 text-left pointer-coarse:min-h-11 ${style === s.id ? "border-yellow-400 bg-yellow-900/30 text-yellow-200" : "border-white/20 text-white/80 hover:border-white/60"}`}
-          >
-            <span className="block truncate text-sm font-bold">{s.label}</span>
-            <span className="block text-[10px] leading-tight text-white/50">{s.note}</span>
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
 
 /** The chosen model if the server still offers it, else the server's default. */
 function useLlmModel(models: LlmModel[], fallback: string) {
@@ -141,76 +124,91 @@ function useLlmModel(models: LlmModel[], fallback: string) {
   return models.find((m) => m.id === id) ?? null;
 }
 
-/** Which Claude plays the LLM seats. Buttons, not a select, so it is one tap on a phone. */
-function ModelPicker({ models, current }: { models: LlmModel[]; current: LlmModel | null; }) {
-  const setLlmModel = useSessionStore((s) => s.setLlmModel);
-  if (models.length < 2) return null;
-  return (
-    <div className="text-xs text-white/60">
-      <p className="mb-1">Claude model</p>
-      <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Claude model">
-        {models.map((m) => (
-          <button
-            key={m.id}
-            role="radio"
-            aria-checked={current?.id === m.id}
-            onClick={() => setLlmModel(m.id)}
-            className={`border px-2 py-1.5 text-left pointer-coarse:min-h-11 ${current?.id === m.id ? "border-yellow-400 bg-yellow-900/30 text-yellow-200" : "border-white/20 text-white/80 hover:border-white/60"}`}
-          >
-            <span className="block truncate text-sm font-bold">{m.label}</span>
-            <span className="block truncate text-[10px] text-white/50">{m.note}</span>
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 // Stacked on phones (the page scrolls); side by side, each scrolling on its own, on large screens.
 const panel = "pointer-events-auto flex shrink-0 flex-col gap-4  border border-white/15 bg-black/75 p-4 sm:p-5 md:backdrop-blur lg:max-h-full lg:overflow-y-auto";
 /**
- * Sets up an LLM-only duel: a model for every seat, grouped by team, then the
- * duel is created and watched with nothing hidden.
+ * The standby screen between picking a game mode and the duel: how each
+ * Clanker plays, grouped by team, with the deck and map, then start.
  */
-function BattleSetup({ setup, models, initial, onStart, onCancel }: {
-  setup: Setup; models: LlmModel[]; initial: string;
-  onStart: (seats: string[]) => void; onCancel: () => void;
+function ModeSetup({ setup, models, llm, defaultModel, decks, deckLabels, maps, error, onStart, onCancel }: {
+  setup: GameMode; models: LlmModel[]; llm: boolean; defaultModel: string;
+  decks: DeckSummary[]; deckLabels: Map<string, string>; maps: MapSummary[] | null; error: string;
+  onStart: (seats: string[]) => Promise<void>; onCancel: () => void;
 }) {
-  const [picks, setPicks] = useState<string[]>(() => setup.seats.map(() => initial));
-  const pick = (seat: number, id: string) => setPicks((old) => old.map((m, i) => (i === seat ? id : m)));
+  const admin = useSessionStore((s) => !!s.user?.admin);
+  const { deckId, mapId, setDeckId, setMapId, botStyle, setBotStyle, setLlmModel } = useSessionStore();
+  // Every Clanker starts as the rule-based bot, with the personality last picked (an administrator's).
+  const [kinds, setKinds] = useState<string[]>(() => setup.seats.map(() => (admin ? botStyle : "")));
+  const [busy, setBusy] = useState(false);
+  const setKind = (seat: number, kind: string) => {
+    // Remembered: the next Claude starts on this model, the next rules Clanker on this personality.
+    if (kind.startsWith("llm:")) setLlmModel(kind.slice(4));
+    else if (kind !== "llm" && admin) setBotStyle(kind as BotStyle);
+    setKinds((old) => old.map((k, i) => (i === seat ? kind : k)));
+  };
   const teams = [0, 1].map((team) => setup.seats.map((_, i) => i).filter((i) => i % 2 === team));
+  const playing = setup.seats.includes("you");
+  const start = async () => {
+    setBusy(true);
+    try {
+      await onStart(setup.seats.map((who, i) => (who === "you" ? "human" : clankerSeat(kinds[i]))));
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
-    <div className="flex flex-col gap-3 border border-yellow-400/60 bg-black/60 p-3 text-xs">
-      <p className="text-sm font-bold text-yellow-200">{setup.label}: choose the models</p>
-      {teams.map((seats, team) => (
-        <div key={team} className="flex flex-col gap-2">
-          <p className={`font-bold ${team === 0 ? "text-rose-300" : "text-sky-200"}`}>Team {TEAM_NAMES[team]}</p>
-          {seats.map((seat) => (
-            <div key={seat}>
-              <p className="mb-1 text-white/50">Seat {seat + 1} · {EDGES[seat]} edge</p>
-              <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label={`Model for seat ${seat + 1}`}>
-                {models.map((m) => (
-                  <button
-                    key={m.id}
-                    role="radio"
-                    aria-checked={picks[seat] === m.id}
-                    onClick={() => pick(seat, m.id)}
-                    className={`truncate border px-2 py-1.5 text-sm font-bold pointer-coarse:min-h-11 ${picks[seat] === m.id ? "border-yellow-400 bg-yellow-900/30 text-yellow-200" : "border-white/20 text-white/80 hover:border-white/60"}`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
+    // On the page itself, not in the start panel: the panel's backdrop blur would hold a fixed
+    // overlay inside it. Centred on the screen; a tall one scrolls from the top.
+    createPortal(<div className="pointer-events-auto fixed inset-0 z-[80] flex overflow-y-auto overscroll-contain bg-black/70 px-3 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] font-mono text-white" role="dialog" aria-modal aria-label={setup.label}>
+      <div className="m-auto flex w-full max-w-2xl flex-col gap-4 border border-white/15 bg-black/85 px-5 py-6 text-sm backdrop-blur">
+        <div>
+          <p className="text-xl font-bold text-yellow-300">{setup.label} <span className="text-sm font-normal text-white/50">· {setup.mode}</span></p>
+          <p className="text-xs text-white/60">{setup.note}</p>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <label className={`min-w-0 text-xs text-white/60 ${playing ? "" : "invisible"}`}>Your deck
+            <select className={`${field} truncate`} value={deckId} onChange={(e) => setDeckId(e.target.value)}
+              title={decks.find((d) => d.id === deckId)?.name ?? "Random starter deck"}>
+              <option value="">Random</option>
+              {decks.map((deck) => <option key={deck.id} value={deck.id} title={`${deck.name} (cost ${deck.deckCost})`}>{deckLabels.get(deck.id)}</option>)}
+            </select>
+          </label>
+          <label className="min-w-0 text-xs text-white/60">Map
+            <select className={`${field} truncate`} value={mapId} onChange={(e) => setMapId(e.target.value)}>
+              <MapOptions maps={maps} />
+            </select>
+          </label>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          {teams.map((seats, team) => (
+            <div key={team} className={`flex flex-col gap-3 border p-3 ${team === 0 ? "border-rose-400/50 bg-rose-950/30" : "border-sky-300/50 bg-sky-950/30"}`}>
+              <p className={`font-bold ${team === 0 ? "text-rose-300" : "text-sky-200"}`}>Team {TEAM_NAMES[team]}</p>
+              {seats.map((seat) => (
+                <div key={seat} className="flex flex-col gap-1.5 border-t border-white/10 pt-2">
+                  <p className="text-xs">
+                    <b>{setup.seats[seat] === "you" ? "You" : `Clanker ${setup.seats.slice(0, seat + 1).filter((w) => w === "clanker").length}`}</b>
+                    <span className="text-white/40"> · seat {seat + 1}, {EDGES[seat]} edge</span>
+                  </p>
+                  {setup.seats[seat] === "clanker" && (
+                    <ClankerConfig kind={kinds[seat]} onChange={(kind) => setKind(seat, kind)} models={models} llm={llm} admin={admin} defaultModel={defaultModel} />
+                  )}
+                </div>
+              ))}
             </div>
           ))}
         </div>
-      ))}
-      <p className="text-white/50">You watch with every hand visible and can read each Claude's thinking. The duel pauses while nobody is watching.</p>
-      <div className="flex gap-2">
-        <button className={button} onClick={() => onStart(picks.map((m) => (m ? `bot:llm:${m}` : "bot:llm")))}>Start the battle</button>
-        <button className={ghost} onClick={() => { playSfx("cancel", 0.4); onCancel(); }}>Cancel</button>
+
+        {!playing && <p className="text-xs text-white/50">You watch with every hand visible and can read each Claude's thinking. The duel pauses while nobody is watching.</p>}
+
+        {error && <p className="text-rose-300">{error}</p>}
+        <div className="flex items-center gap-2 border-t border-white/10 pt-4">
+          <button className={button} disabled={busy} onClick={start}>{playing ? "Start duel" : "Start the battle"}</button>
+          <button className={`${leaveButton} ml-auto`} onClick={() => { playSfx("cancel", 0.4); onCancel(); }}>Back</button>
+        </div>
       </div>
-    </div>
+    </div>, document.body)
   );
 }
 
@@ -383,12 +381,17 @@ export default function Lobby() {
     if (deck) preloadCards([deck.leaderNum, ...deck.cards].filter((n) => n >= 0));
   }, [decks, deckId]);
 
-  // The chosen deck's leader stands in the middle of the board behind the menu (none for a random deck).
+  // The chosen deck's leader stands in the middle of the board behind the menu,
+  // its cards laid out face up around it: the deck at a glance (none for a random deck).
   const setBackdropLeader = useMenuStore((s) => s.setBackdropLeader);
+  const setBackdropCards = useMenuStore((s) => s.setBackdropCards);
   useEffect(() => {
-    const leader = decks.find((d) => d.id === deckId)?.leaderNum;
-    setBackdropLeader(token && catalogReady && leader !== undefined && leader >= 0 ? leader : null);
-  }, [token, catalogReady, decks, deckId, setBackdropLeader]);
+    const deck = token && catalogReady ? decks.find((d) => d.id === deckId) : undefined;
+    setBackdropLeader(deck && deck.leaderNum >= 0 ? deck.leaderNum : null);
+    setBackdropCards(deck?.cards ?? [], deck?.fusions ?? []);
+  }, [token, catalogReady, decks, deckId, setBackdropLeader, setBackdropCards]);
+  // Leaving the lobby (a duel, the deck builder) clears the board for it.
+  useEffect(() => () => setBackdropCards([]), [setBackdropCards]);
 
   // The board behind the menu shows the chosen map; plain ground when the map is random or generated.
   useEffect(() => {
@@ -414,21 +417,21 @@ export default function Lobby() {
     if (token && room && status === "idle") session.connect(room, params.get("display") === "1" ? "display" : undefined);
   }, [token, status]);
 
-  // The battle whose models are being chosen, if any.
-  const [battle, setBattle] = useState<Setup | null>(null);
+  // The game mode being set up on its standby screen, if any.
+  const [setup, setSetup] = useState<GameMode | null>(null);
   // The game modes section of the start panel, folded under its title.
   const [modesOpen, setModesOpen] = useState(false);
 
-  const start = async (setup: Setup, seats?: string[]) => {
+  // Seats are "human" or a Clanker's ("bot", "bot:<personality>", "bot:llm:<model>").
+  // A lobby waits for its host to start and is only reachable by invitation or link.
+  const start = async (mode: "1v1" | "2v2", seats: string[], lobby = false) => {
     if (!token) return;
-    if (setup.battle && !seats) { setBattle(setup); return; }
     setError("");
     try {
-      // A lobby waits for its host to start and is only reachable by invitation or link.
-      const room = await createRoom(token, { mode: setup.mode, seats: seats ?? withStyle(withModel(setup.seats, model?.id ?? ""), user?.admin ? useSessionStore.getState().botStyle : ""), mapId: mapId || RANDOM_MAP, lobby: setup.lobby, private: setup.lobby });
-      setBattle(null);
-      // Nobody plays a battle: watch it with nothing hidden.
-      session.connect(room.id, setup.battle || setup.spectate ? "all" : undefined);
+      const room = await createRoom(token, { mode, seats, mapId: mapId || RANDOM_MAP, lobby, private: lobby });
+      setSetup(null);
+      // With no seat of ours, we watch the Clankers with nothing hidden.
+      session.connect(room.id, seats.includes("human") ? undefined : "all");
     } catch (e) {
       setError((e as Error).message);
     }
@@ -457,13 +460,14 @@ export default function Lobby() {
   // Phones and tablets show one tab at a time; large screens show every panel.
   const tab = useMenuStore((s) => s.lobbyTab);
   const [profileOpen, setProfileOpen] = useState(false);
-  // The settings panel opens over the lobby: the tabs step aside for it.
-  const settingsOpen = useUIStore((s) => s.showControlPanel);
+  const showMenuDeck = useUIStore((s) => s.showMenuDeck);
+  const setShowMenuDeck = useUIStore((s) => s.setShowMenuDeck);
+  const showMenuBoard = useUIStore((s) => s.showMenuBoard);
+  const setShowMenuBoard = useUIStore((s) => s.setShowMenuBoard);
   const shownOn = (...tabs: LobbyTab[]) => (tabs.includes(tab) ? "" : "max-lg:hidden");
   return (
     <div className="absolute inset-0 z-40 flex flex-col gap-3 overflow-y-auto overscroll-contain p-3 pt-[max(3.5rem,calc(env(safe-area-inset-top)+3rem))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] font-mono text-white lg:pointer-events-none lg:flex-row lg:items-start lg:justify-between lg:overflow-hidden">
-      {/* Left of the settings gear (App), which keeps the top-right corner. */}
-      <MenuTabs className={`fixed left-[max(0.75rem,env(safe-area-inset-left))] right-[calc(max(0.5rem,env(safe-area-inset-right))+3.25rem)] top-(--hud-top) z-[70] ${settingsOpen ? "hidden" : ""}`} />
+      <MenuTabs className="fixed left-[max(0.75rem,env(safe-area-inset-left))] right-[max(0.75rem,env(safe-area-inset-right))] top-(--hud-top) z-[70]" />
       {profileOpen && <ProfileModal onClose={() => setProfileOpen(false)} />}
 
       <section className={`${panel} lg:w-[20rem] xl:w-[26rem] ${shownOn("start")}`}>
@@ -518,26 +522,27 @@ export default function Lobby() {
               </label>
               <label className="min-w-0 text-xs text-white/60">Map
                 <select className={`${field} truncate`} value={mapId} onChange={(e) => setMapId(e.target.value)}>
-                  <option value="">Random</option>
-                  <option value={GENERATE_MAP}>Generate new</option>
-                  {(maps ?? []).some((map) => map.preset) && (
-                    <optgroup label="Default maps">
-                      {maps!.filter((map) => map.preset).map((map) => <option key={map.id} value={map.id} title={`${map.size}×${map.size}`}>{map.name}</option>)}
-                    </optgroup>
-                  )}
-                  {(maps ?? []).some((map) => !map.preset) && (
-                    <optgroup label="Player maps">
-                      {maps!.filter((map) => !map.preset).map((map) => <option key={map.id} value={map.id} title={`${map.size}×${map.size} by ${map.ownerName}`}>{map.name}</option>)}
-                    </optgroup>
-                  )}
+                  <MapOptions maps={maps} />
                 </select>
               </label>
             </div>
 
+            {/* The chosen deck is laid out on the board behind the menu; off shows the bare field. */}
+            <label className={`flex items-center gap-2 text-xs text-white/60 pointer-coarse:min-h-10 ${deckId ? "cursor-pointer" : "opacity-40"}`}>
+              <input type="checkbox" className="size-4 accent-yellow-500" checked={showMenuDeck} disabled={!deckId}
+                onChange={(e) => setShowMenuDeck(e.target.checked)} />
+              Show the deck's cards on the board
+            </label>
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-white/60 pointer-coarse:min-h-10">
+              <input type="checkbox" className="size-4 accent-yellow-500" checked={showMenuBoard}
+                onChange={(e) => setShowMenuBoard(e.target.checked)} />
+              Show the board under the cards
+            </label>
+
             {/* One tap into a duel: the deck and map above, against the rule-based bot, balanced. */}
-            <button className={`${button} w-full py-3 text-base`} onClick={() => start(SETUPS[0], ["human", "bot:balanced"])}>
+            <button className={`${button} w-full py-3 text-base`} onClick={() => start("1v1", ["human", "bot:balanced"])}>
               ⚔️ Quick duel
-              <span className="block text-[11px] font-normal text-black/70">1v1 against the rule-based bot · balanced</span>
+              <span className="block text-[11px] font-normal text-black/70">1v1 against a rules Clanker · balanced</span>
             </button>
 
             <div className="flex gap-2">
@@ -560,41 +565,41 @@ export default function Lobby() {
               <div className={`grid transition-[grid-template-rows] duration-200 ease-out ${modesOpen ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
                 <div id="game-modes" className="min-h-0 overflow-hidden" inert={!modesOpen}>
                   <div className="flex flex-col gap-3 border-t border-yellow-600/30 p-3">
-                    {llm && <ModelPicker models={models} current={model} />}
-                    {user.admin && <BotStylePicker />}
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1">
-                      {SETUPS.map((setup) => (
+                      {MODES.map((mode) => (
                         <button
-                          key={setup.label}
-                          disabled={setup.llm && !llm}
-                          title={setup.llm && !llm ? "The game server has no Anthropic credentials (set ANTHROPIC_API_KEY)" : ""}
-                          onClick={() => start(setup)}
-                          aria-pressed={setup.battle ? battle === setup : undefined}
-                          // Primary buttons: these start a match.
-                          className={`group flex items-center gap-2 bg-yellow-600 p-3 text-left text-black shadow-md shadow-black/40 hover:bg-yellow-500 active:bg-yellow-400 disabled:opacity-40 disabled:hover:bg-yellow-600 pointer-coarse:min-h-11 ${battle === setup ? "ring-2 ring-white ring-offset-2 ring-offset-black" : ""}`}
+                          key={mode.label}
+                          onClick={() => setSetup(mode)}
+                          // Primary buttons: each opens its standby screen, which starts the match.
+                          className="group flex items-center gap-2 bg-yellow-600 p-3 text-left text-black shadow-md shadow-black/40 hover:bg-yellow-500 active:bg-yellow-400 pointer-coarse:min-h-11"
                         >
                           <span className="min-w-0 flex-1">
-                            <span className="block text-sm font-bold">{setup.label}</span>
-                            <span className="text-[11px] text-black/70">{setup.llm && !llm ? "needs an API key on the server" : setup.llm && model && !setup.battle ? setup.note.replaceAll("Claude", `Claude ${model.label}`) : setup.note}</span>
+                            <span className="block text-sm font-bold">{mode.label}</span>
+                            <span className="text-[11px] text-black/70">{mode.note}</span>
                           </span>
-                          <span aria-hidden className="shrink-0 text-xl font-bold leading-none transition-transform group-hover:translate-x-0.5 group-disabled:translate-x-0">→</span>
+                          <span aria-hidden className="shrink-0 text-xl font-bold leading-none transition-transform group-hover:translate-x-0.5">→</span>
                         </button>
                       ))}
                     </div>
-                    {battle && llm && (
-                      <BattleSetup
-                        key={battle.label}
-                        setup={battle}
-                        models={models}
-                        initial={model?.id ?? ""}
-                        onStart={(seats) => start(battle, seats)}
-                        onCancel={() => setBattle(null)}
-                      />
-                    )}
                   </div>
                 </div>
               </div>
             </div>
+            {setup && (
+              <ModeSetup
+                key={setup.label}
+                setup={setup}
+                models={models}
+                llm={llm}
+                defaultModel={model?.id ?? ""}
+                decks={decks}
+                deckLabels={deckLabels}
+                maps={maps}
+                error={error}
+                onStart={(seats) => start(setup.mode, seats)}
+                onCancel={() => { setSetup(null); setError(""); }}
+              />
+            )}
             {user.admin && (
               <button
                 onClick={openSandbox}
@@ -605,6 +610,18 @@ export default function Lobby() {
               </button>
             )}
             {error && <p className="text-sm text-rose-300">{error}</p>}
+
+            {/* Playing friends: a room of their own, set up together before it starts. */}
+            <button
+              onClick={() => start("1v1", ["human", "human"], true)}
+              className="group flex items-center gap-2 border border-yellow-600/60 bg-black/50 p-3 text-left hover:border-yellow-400 active:border-yellow-300 pointer-coarse:min-h-11"
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-bold text-yellow-300">👥 Open a lobby</span>
+                <span className="text-[11px] text-white/60">invite friends, pick teams, add Clankers, 1v1 or 2v2</span>
+              </span>
+              <span aria-hidden className="shrink-0 text-xl font-bold leading-none text-yellow-300 transition-transform group-hover:translate-x-0.5">→</span>
+            </button>
           </>
         )}
       </section>
@@ -662,6 +679,34 @@ export function WaitingRoom({ onLeave }: { onLeave: () => void; }) {
   }, []);
   const model = useLlmModel(models, defaultModel);
 
+  // The decks and maps to pick from in a lobby, loaded as the lobby's own pickers load them.
+  const token = useSessionStore((s) => s.token);
+  const deckId = useSessionStore((s) => s.deckId);
+  const setDeckId = useSessionStore((s) => s.setDeckId);
+  const setMapId = useSessionStore((s) => s.setMapId);
+  const [decks, setDecks] = useState<DeckSummary[]>([]);
+  const [maps, setMaps] = useState<MapSummary[] | null>(null);
+  const lobbyOpen = !!room?.lobby;
+  useEffect(() => {
+    if (!token || !lobbyOpen) return;
+    let live = true;
+    Promise.all([starterDecks(), myDecks(token).catch(() => [])])
+      .then(([starters, mine]) => live && setDecks([...mine, ...starters]))
+      .catch(() => { });
+    listMaps(token).then((list) => live && setMaps(list)).catch(() => { });
+    return () => { live = false; };
+  }, [token, lobbyOpen]);
+  const chooseDeck = (id: string) => {
+    setDeckId(id); // remembered, so rejoining or the next duel brings it too
+    session.lobby({ t: "deck", deckId: id });
+  };
+  const chooseMap = (choice: string) => {
+    setMapId(choice);
+    session.lobby({ t: "map", map: choice || RANDOM_MAP });
+  };
+  // The picker's empty value is random, as in the lobby; no choice at all is a generated map.
+  const mapChoice = room?.mapChoice === RANDOM_MAP ? "" : room?.mapChoice || GENERATE_MAP;
+
   const lastError = [...log].reverse().find((entry) => entry.tone === "bad");
   const display = useGameStore((s) => s.display);
   const host = !!room && room.hostId === userId;
@@ -670,7 +715,9 @@ export function WaitingRoom({ onLeave }: { onLeave: () => void; }) {
 
   return (
     <div className="absolute inset-0 z-40 overflow-y-auto overscroll-contain bg-black/40 px-3 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] font-mono text-white">
-      <div className="mx-auto my-4 flex max-w-2xl sm:my-10 flex-col gap-4 border border-white/15 bg-black/75 px-5 py-6 text-sm backdrop-blur">
+      {/* The room on the left, everyone in it beside it (below it on phones). */}
+      <div className="mx-auto my-4 flex max-w-2xl flex-col items-stretch gap-4 sm:my-10 lg:max-w-[64rem] lg:flex-row lg:items-start">
+      <div className="flex min-w-0 flex-1 flex-col gap-4 border border-white/15 bg-black/75 px-5 py-6 text-sm backdrop-blur">
         {!room ? (
           <p>{status === "closed" ? "Could not join the room." : "Connecting…"}</p>
         ) : (
@@ -693,6 +740,23 @@ export function WaitingRoom({ onLeave }: { onLeave: () => void; }) {
               )}
             </div>
 
+            {room.lobby && !display && (
+              <div className="grid grid-cols-2 gap-2">
+                <label className="min-w-0 text-xs text-white/60">Your deck
+                  <select className={`${field} truncate`} value={deckId} onChange={(e) => chooseDeck(e.target.value)}
+                    title={decks.find((d) => d.id === deckId)?.name ?? "Random starter deck"}>
+                    <option value="">Random</option>
+                    {decks.map((deck) => <option key={deck.id} value={deck.id} title={`Cost ${deck.deckCost}`}>{deck.name}</option>)}
+                  </select>
+                </label>
+                <label className="min-w-0 text-xs text-white/60">Map{!host && " (the host picks)"}
+                  <select className={`${field} truncate`} value={mapChoice} disabled={!host} onChange={(e) => chooseMap(e.target.value)}>
+                    <MapOptions maps={maps} />
+                  </select>
+                </label>
+              </div>
+            )}
+
             {display && <DisplayLobby />}
             {!display && room.display && seat >= 0 && <p className="border border-yellow-500/40 bg-yellow-950/30 px-3 py-2 text-yellow-100">🖥 An arena display is showing the board. When the duel starts this phone becomes your controller and holds your hand.</p>}
 
@@ -706,13 +770,13 @@ export function WaitingRoom({ onLeave }: { onLeave: () => void; }) {
                         {s.open ? <span className="text-white/40">open seat</span> : <b>{s.name}</b>}
                         {s.userId === room.hostId && s.kind === "human" && !s.open && <span className="text-yellow-300"> ★</span>}
                         {s.index === seat && <span className="text-white/50"> (you)</span>}
-                        <span className="block text-[10px] text-white/40">{EDGES[s.index]} edge{s.deckName && ` · ${s.deckName}`}{s.kind === "bot" && " · computer"}</span>
+                        <span className="block text-[10px] text-white/40">{EDGES[s.index]} edge{s.deckName && ` · ${s.deckName}`}{s.kind === "bot" && " · Clanker"}</span>
                       </span>
                       {room.lobby && (
                         <span className="flex gap-1">
                           {s.open && s.index !== seat && !display && <button className={ghost} onClick={() => session.lobby({ t: "sit", seat: s.index })}>Sit here</button>}
-                          {host && s.open && <button className={ghost} onClick={() => session.lobby({ t: "seat", seat: s.index, kind: admin && botStyle ? `bot:${botStyle}` : "bot" })}>+ Bot</button>}
-                          {host && s.open && llm && <button className={ghost} onClick={() => session.lobby({ t: "seat", seat: s.index, kind: model ? `bot:llm:${model.id}` : "bot:llm" })}>+ Claude{model && ` ${model.label}`}</button>}
+                          {/* A rules Clanker to begin with: its ⚙️ in the people list makes it Claude, or another personality. */}
+                          {host && s.open && <button className={ghost} onClick={() => session.lobby({ t: "seat", seat: s.index, kind: admin && botStyle ? `bot:${botStyle}` : "bot" })}>+ Clanker</button>}
                           {host && s.kind === "bot" && <button className={ghost} onClick={() => session.lobby({ t: "seat", seat: s.index, kind: "human" })}>Remove</button>}
                           {s.index === seat && <button className={ghost} onClick={() => session.lobby({ t: "stand" })}>Stand up</button>}
                         </span>
@@ -723,8 +787,6 @@ export function WaitingRoom({ onLeave }: { onLeave: () => void; }) {
               ))}
             </div>
 
-            {room.lobby && host && llm && <ModelPicker models={models} current={model} />}
-            {room.lobby && host && admin && <BotStylePicker />}
 
             {room.lobby && (
               <p className="text-xs text-white/50">
@@ -735,8 +797,6 @@ export function WaitingRoom({ onLeave }: { onLeave: () => void; }) {
             )}
 
             <div className="flex flex-wrap items-center gap-2">
-              {room.lobby && host && !display && <button className={button} disabled={!ready} onClick={() => session.lobby({ t: "start" })}>Start duel</button>}
-              <button className={ghost} onClick={onLeave}>Leave</button>
               <BecomeDisplayButton />
               <button className={ghost} onClick={() => shareInvite(link, room.id)}>{canShare ? "Share invite" : "Copy invite link"}</button>
               <span className="break-all text-xs text-white/40">{link}</span>
@@ -744,9 +804,17 @@ export function WaitingRoom({ onLeave }: { onLeave: () => void; }) {
             {lastError && <p className="text-rose-300">{lastError.text}</p>}
 
             {room.lobby && <Friends inRoom />}
+
+            {/* At the bottom: start on the left (the host's), leave on the right. */}
+            <div className="flex items-center gap-2 border-t border-white/10 pt-4">
+              {room.lobby && host && !display && <button className={button} disabled={!ready} onClick={() => session.lobby({ t: "start" })}>Start duel</button>}
+              <button className={`${leaveButton} ml-auto`} onClick={onLeave}>Leave</button>
+            </div>
           </>
         )}
-        {!room && <button className={`${ghost} w-fit`} onClick={onLeave}>Leave</button>}
+        {!room && <button className={`${leaveButton} ml-auto w-fit`} onClick={onLeave}>Leave</button>}
+      </div>
+      {room && <RoomPeople room={room} models={models} llm={llm} defaultModel={model?.id} />}
       </div>
     </div>
   );

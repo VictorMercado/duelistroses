@@ -4,9 +4,11 @@ import { useInteraction } from "@/game/interaction";
 import { session } from "@/net/session";
 import { useGameStore } from "@/stores/gameStore";
 import { useSessionStore } from "@/stores/sessionStore";
+import { useUIStore } from "@/stores/uiStore";
+import { ArenaOptions } from "@/components/ui/ArenaDisplay";
 import { listMaps, type MapSummary } from "@/net/api";
 import CardFace from "@/components/ui/CardFace";
-import { ThoughtList } from "@/components/ui/GameOverlays";
+import { RevealList, ThoughtList } from "@/components/ui/GameOverlays";
 import { ANIMATIONS, canPreview, playAll, playPreview, stopPreview, usePreviewStore } from "@/game/animationPreview";
 import { RARITIES, UNLOCKED_RARITIES } from "@/const";
 import type { Rarity } from "@/types";
@@ -33,17 +35,20 @@ export default function TestTools({ inHud = false }: { inHud?: boolean }) {
   const [toggled, setOpen] = useState<boolean | null>(null);
   const open = toggled ?? sandbox;
   const thoughts = useGameStore((s) => s.thoughts.length);
-  const [chosen, setTab] = useState<"cards" | "deck" | "thinking" | "animations">("cards");
+  // Every hand and deck, when this view hides nothing (a sandbox, unless hiding the other side).
+  const revealed = useGameStore((s) => !!s.view?.reveal);
+  const [chosen, setTab] = useState<"cards" | "deck" | "hands" | "thinking" | "animations">("cards");
   if (!tools || !playing) return null;
   // The thinking tab is there only while a Claude player has thought something.
-  const tab = (chosen === "thinking" && thoughts === 0) || (chosen === "animations" && !sandbox) ? "cards" : chosen;
+  const tab = (chosen === "thinking" && thoughts === 0) || (chosen === "animations" && !sandbox) || (chosen === "hands" && !revealed) ? "cards" : chosen;
   // The animation tester is the sandbox's: it plays on the board, for nobody else.
   const tabs = [
     "cards", "deck",
+    ...(revealed ? ["hands"] as const : []),
     ...(sandbox ? ["animations"] as const : []),
     ...(thoughts > 0 ? ["thinking"] as const : []),
   ] as const;
-  const label = { cards: "Any card", deck: "My deck", animations: "🎬 Animations", thinking: `🧠 Thinking (${thoughts})` };
+  const label = { cards: "Any card", deck: "My deck", hands: "👁 Hands & decks", animations: "🎬 Animations", thinking: `🧠 Thinking (${thoughts})` };
 
   return (
     <div className={`font-mono text-[11px] text-white ${inHud ? "relative lg:hidden" : "absolute left-2 top-24 z-30 max-lg:hidden"}`}>
@@ -64,11 +69,25 @@ export default function TestTools({ inHud = false }: { inHud?: boolean }) {
               ⟳ Refresh turn
             </button>
           </div>
-          {tab === "cards" ? <CardBrowser /> : tab === "deck" ? <DeckEditor /> : tab === "animations" ? <AnimationTester /> : (
+          {tab === "cards" ? <CardBrowser /> : tab === "deck" ? <DeckEditor /> : tab === "hands" ? <HandsAndDecks /> : tab === "animations" ? <AnimationTester /> : (
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain"><ThoughtList /></div>
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/** Every seat's hand, and on request what is left of every deck, next draw first. */
+function HandsAndDecks() {
+  const [decks, setDecks] = useState(false);
+  return (
+    <div className="flex min-h-0 flex-col gap-1">
+      <label className="flex items-center gap-1.5">
+        <input type="checkbox" checked={decks} onChange={(e) => setDecks(e.target.checked)} />
+        Show decks (next draw first)
+      </label>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain"><RevealList decks={decks} /></div>
     </div>
   );
 }
@@ -119,7 +138,7 @@ function AnimationTester() {
 
 /**
  * The sandbox's own controls: which seat we play, whether that follows the
- * turn, and whether cards are free.
+ * turn, whether cards are free, and whether the other side's cards stay hidden.
  */
 function SandboxControls() {
   const sandbox = useGameStore((s) => s.sandbox);
@@ -151,7 +170,42 @@ function SandboxControls() {
         <input type="checkbox" checked={sandbox.unlimited} onChange={(e) => session.adminTool({ op: "unlimited", on: e.target.checked })} />
         Free play (no star cost, unlimited plays and field slots)
       </label>
+      <label className="flex items-center gap-1.5" title="See the duel as the seat you control would: the other side's face-down cards and hand stay hidden, so effects that reveal them can be tested">
+        <input type="checkbox" checked={!!sandbox.hidden} onChange={(e) => session.adminTool({ op: "hidden", on: e.target.checked })} />
+        Hide the other side's cards
+      </label>
+      <ArenaTest />
       <MapPicker />
+    </div>
+  );
+}
+
+const COMPASS_NAME = { N: "north", E: "east", S: "south", W: "west" } as const;
+
+/**
+ * Trying the arena display out: the board here turns, tilts or lies flat as
+ * the display would, and the arrow keys (or a gamepad) move the cursor the
+ * way the seat being played's phone would, from the direction the server
+ * gives that seat. Switch Control to try each player's d-pad.
+ */
+function ArenaTest() {
+  const on = useUIStore((s) => s.arenaTest);
+  const seat = useGameStore((s) => s.seat);
+  const up = useGameStore((s) => s.room?.padUp?.[seat] ?? "N");
+  return (
+    <div className="flex flex-col gap-1">
+      <label className="flex items-center gap-1.5" title="Show the board as the arena display does, and move the cursor as the controlled seat's phone would">
+        <input type="checkbox" checked={on} onChange={(e) => useUIStore.getState().setArenaTest(e.target.checked)} />
+        Arena display test
+      </label>
+      {on && (
+        <>
+          <ArenaOptions compact />
+          <p className="text-white/50">
+            The phone beside the board is the controlled seat's controller, hand and buttons included. Its d-pad and the arrow keys act as the d-pad on {seat === 0 ? "your side's" : "the opponent's"} phone: ▲ moves {COMPASS_NAME[up]} on the board. Switch Control to try the other seat.
+          </p>
+        </>
+      )}
     </div>
   );
 }

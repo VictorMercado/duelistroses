@@ -70,18 +70,18 @@ const goodCard = `{"name":"Test Synchro","kind":"monster","type":"dragon","attri
 
 func TestCheckOptions(t *testing.T) {
 	s, _ := newScout(t)
-	opts, _, _, problem := s.checkOptions([]byte(`{"options":[{"title":"Faithful","card":`+goodCard+`,"summary":"ok"}]}`), false)
+	opts, _, _, problem := s.checkOptions([]byte(`{"options":[{"title":"Faithful","card":`+goodCard+`,"summary":"ok"}]}`), "monster")
 	if problem != "" {
 		t.Fatalf("refused: %s", problem)
 	}
 	if strings.Contains(string(opts[0].Card), `"num"`) || strings.Contains(string(opts[0].Card), `"image"`) {
 		t.Errorf("num and image are set on accept, not kept: %s", opts[0].Card)
 	}
-	_, _, _, problem = s.checkOptions([]byte(`{"options":[{"title":"Bad","card":{"name":"X","kind":"monster","level":40},"summary":"no"}]}`), false)
+	_, _, _, problem = s.checkOptions([]byte(`{"options":[{"title":"Bad","card":{"name":"X","kind":"monster","level":40},"summary":"no"}]}`), "monster")
 	if problem == "" {
 		t.Error("a broken card was let through")
 	}
-	_, _, _, problem = s.checkOptions([]byte(`{"options":[{"title":"Spell","card":{"name":"X","kind":"spell","effect":{"op":"heal","amount":500}},"summary":"no"}]}`), false)
+	_, _, _, problem = s.checkOptions([]byte(`{"options":[{"title":"Spell","card":{"name":"X","kind":"spell","effect":{"op":"heal","amount":500}},"summary":"no"}]}`), "monster")
 	if problem == "" {
 		t.Error("a Synchro must stay a monster")
 	}
@@ -98,7 +98,7 @@ func TestAccept(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(jpg.Bytes()) }))
 	defer srv.Close()
 
-	opts, _, _, problem := s.checkOptions([]byte(`{"options":[{"title":"Faithful","card":`+goodCard+`,"summary":"ok"}]}`), false)
+	opts, _, _, problem := s.checkOptions([]byte(`{"options":[{"title":"Faithful","card":`+goodCard+`,"summary":"ok"}]}`), "monster")
 	if problem != "" {
 		t.Fatal(problem)
 	}
@@ -152,15 +152,15 @@ func TestAccept(t *testing.T) {
 func TestUploadOptionsKeepTheReadKind(t *testing.T) {
 	s, _ := newScout(t)
 	spell := `{"name":"Test Heal","kind":"spell","deckCost":10,"text":"Heals 500 LP.","effect":{"op":"heal","amount":500}}`
-	_, _, read, problem := s.checkOptions([]byte(`{"card_read":{"name":"Test Heal","kind":"spell","card_type":"Normal Spell","text":"Gain 500 LP."},"options":[{"title":"Faithful","card":`+spell+`,"summary":"ok"}]}`), true)
+	_, _, read, problem := s.checkOptions([]byte(`{"card_read":{"name":"Test Heal","kind":"spell","card_type":"Normal Spell","text":"Gain 500 LP."},"options":[{"title":"Faithful","card":`+spell+`,"summary":"ok"}]}`), "")
 	if problem != "" || read == nil || read.Name != "Test Heal" {
 		t.Fatalf("refused: %s", problem)
 	}
-	_, _, _, problem = s.checkOptions([]byte(`{"options":[{"title":"Faithful","card":`+spell+`,"summary":"ok"}]}`), true)
+	_, _, _, problem = s.checkOptions([]byte(`{"options":[{"title":"Faithful","card":`+spell+`,"summary":"ok"}]}`), "")
 	if problem == "" {
 		t.Error("an upload must say what it read")
 	}
-	_, _, _, problem = s.checkOptions([]byte(`{"card_read":{"name":"Test Heal","kind":"trap","card_type":"Normal Trap","text":"x"},"options":[{"title":"Faithful","card":`+spell+`,"summary":"ok"}]}`), true)
+	_, _, _, problem = s.checkOptions([]byte(`{"card_read":{"name":"Test Heal","kind":"trap","card_type":"Normal Trap","text":"x"},"options":[{"title":"Faithful","card":`+spell+`,"summary":"ok"}]}`), "")
 	if problem == "" {
 		t.Error("an option of another kind than the card was let through")
 	}
@@ -188,7 +188,7 @@ func TestAcceptUploadedSpell(t *testing.T) {
 	writeJPEG(filepath.Join(dir, "card.jpg"), image.NewRGBA(image.Rect(0, 0, 421, 614)))
 
 	spell := `{"name":"Test Heal","kind":"spell","deckCost":10,"text":"Heals 500 LP.","effect":{"op":"heal","amount":500}}`
-	opts, _, _, problem := s.checkOptions([]byte(`{"card_read":{"name":"Test Heal","kind":"spell","card_type":"Normal Spell","text":"x"},"options":[{"title":"Faithful","card":`+spell+`,"summary":"ok"}]}`), true)
+	opts, _, _, problem := s.checkOptions([]byte(`{"card_read":{"name":"Test Heal","kind":"spell","card_type":"Normal Spell","text":"x"},"options":[{"title":"Faithful","card":`+spell+`,"summary":"ok"}]}`), "")
 	if problem != "" {
 		t.Fatal(problem)
 	}

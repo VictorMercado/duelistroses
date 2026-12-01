@@ -1,6 +1,6 @@
 import { Vector3 } from 'three';
 import { ASSET_URL } from '@/const';
-import { loadCatalog, type CatalogCard } from '@/net/api';
+import { loadCatalog, type CatalogCard, type FusionRecipe } from '@/net/api';
 import type { Card, Rarity } from '@/types';
 import type { CardView } from '@/net/protocol';
 
@@ -9,11 +9,14 @@ import type { CardView } from '@/net/protocol';
  * sends card numbers only; names, stats and art are looked up here.
  */
 const cards = new Map<number, CatalogCard>();
+/** The fusion recipes, in the server's order (the first that matches a pair wins). */
+let recipes: FusionRecipe[] = [];
 let loading: Promise<void> | null = null;
 
 export function ensureCatalog(): Promise<void> {
   loading ??= loadCatalog().then((catalog) => {
     for (const card of catalog.cards) cards.set(card.num, card);
+    recipes = catalog.fusions ?? [];
   }).catch((error) => {
     loading = null; // let the next caller retry
     throw error;
@@ -26,6 +29,7 @@ export function reloadCatalog(): Promise<void> {
   loading = loadCatalog(true).then((catalog) => {
     cards.clear();
     for (const card of catalog.cards) cards.set(card.num, card);
+    recipes = catalog.fusions ?? [];
   });
   return loading;
 }
@@ -34,6 +38,8 @@ export function reloadCatalog(): Promise<void> {
 export const HIDDEN_NUM = -1;
 
 export const catalogCard = (num: number) => cards.get(num);
+/** Every fusion recipe. Empty until ensureCatalog() resolves. */
+export const fusionRecipes = () => recipes;
 /** Every card, in catalog order. Empty until ensureCatalog() resolves. */
 export const allCards = () => [...cards.values()];
 export const cardName = (num?: number) => (num !== undefined ? cards.get(num)?.name : undefined) ?? 'a face-down card';

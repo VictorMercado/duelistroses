@@ -9,9 +9,12 @@ import { DEFAULT_KEYBINDINGS } from "@/const";
 import type { KeyBindings } from "@/types";
 import { BecomeDisplayButton } from "@/components/ui/ArenaDisplay";
 import { useMayDisplay } from "@/game/arenaDisplay";
+import MenuTabs from "@/components/ui/MenuTabs";
 
 type ControlPanelProps = MusicControls & {
   controlsRef: React.RefObject<any>;
+  /** The menu's Settings page rather than the panel at the side of a duel. */
+  page?: boolean;
 };
 
 type Tab = 'controls' | 'settings';
@@ -22,6 +25,7 @@ export default function ControlPanel({
   volume,
   toggleMusic,
   setVolume,
+  page = false,
   ...music
 }: ControlPanelProps) {
   // UI State
@@ -140,8 +144,8 @@ export default function ControlPanel({
         style="full"
       />
 
-      {/* Stats Section */}
-      <div className="space-y-2">
+      {/* Stats: only in a duel, where there is a camera and a board to report on. */}
+      {!page && <div className="space-y-2">
         <div className="p-3 bg-gray-900/50 border border-white/10">
           <p className="text-xs text-gray-400 mb-2 font-bold uppercase">Camera</p>
           <div className="text-xs space-y-1">
@@ -158,7 +162,7 @@ export default function ControlPanel({
             <p><span className="text-blue-400">Cards:</span> {gameStore.cards.length}</p>
           </div>
         </div>
-      </div>
+      </div>}
 
       {/* Toggles */}
       <div className="space-y-2 bg-gray-900/30 p-3 border border-white/5">
@@ -193,12 +197,12 @@ export default function ControlPanel({
         ))}
       </div>
 
-      <button
+      {!page && <button
         onClick={handleResetCamera}
         className="w-full px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-semibold transition-colors text-sm"
       >
         Reset Camera Position
-      </button>
+      </button>}
     </div>
   );
 
@@ -322,6 +326,29 @@ export default function ControlPanel({
       </div>
     </div>
   );
+
+  if (page) {
+    const card = "border border-white/15 bg-black/75 p-4 md:backdrop-blur";
+    return (
+      <div className="absolute inset-0 z-40 overflow-y-auto overscroll-contain bg-black/60 p-3 pt-[max(3.5rem,calc(env(safe-area-inset-top)+3rem))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] font-mono text-white">
+        <div className="mx-auto flex max-w-4xl flex-col gap-3">
+          {/* The menu's tab bar: here on phones and tablets, at the top centre on large screens. */}
+          <MenuTabs />
+          <h1 className="text-2xl font-bold text-yellow-300">Settings</h1>
+          <div className="grid items-start gap-3 md:grid-cols-2">
+            <section className={card}>
+              <h2 className="mb-3 font-bold text-yellow-200">Display & sound</h2>
+              {renderControlsTab()}
+            </section>
+            <section className={card}>
+              <h2 className="mb-3 font-bold text-yellow-200">Controls</h2>
+              {renderSettingsTab()}
+            </section>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col bg-black/90 text-white backdrop-blur-md shadow-2xl

@@ -111,6 +111,10 @@ func (h Heuristic) plan(b board) plan {
 	return p
 }
 
+// gambleCeiling is the ATK a face-down monster is feared to have when a lost
+// battle could end the duel.
+const gambleCeiling = 3000
+
 // hiddenGuess is what a face-down enemy card is assumed to hit for.
 const hiddenGuess = 700
 
@@ -197,6 +201,13 @@ func (p plan) summon(b board, a engine.Action, target engine.Pos) float64 {
 		case def.Effect != nil && def.Effect.Op == "equip":
 			return 4 // better played straight onto a monster
 		case def.Effect != nil:
+			// A spell worth casting right now: play it and flip it this turn.
+			if def.Kind == engine.KindSpell && castNow[def.Effect.Op] {
+				at := engine.CardView{ID: -1, Owner: b.o.Seat, X: target.X, Y: target.Y}
+				if v := p.spell(b, at, def.Effect); v >= 100 {
+					return v - 5
+				}
+			}
 			return max(1, 20+p.t.setCard)
 		}
 		return 0
@@ -234,6 +245,14 @@ func (p plan) summon(b board, a engine.Action, target engine.Pos) float64 {
 	return max(score, 1)
 }
 
+// castNow are the spells whose worth can be judged before they are on the
+// field, so they may be played to be flipped straight away.
+var castNow = map[string]bool{
+	"destroyWeakest": true, "destroyAll": true, "destroyCross": true, "destroyType": true,
+	"spellbindType": true, "swords": true, "burn": true, "halveLP": true, "burnPerEnemy": true,
+	"heal": true, "healTo": true, "draw": true,
+}
+
 // --- moving -----------------------------------------------------------------
 
 func (p plan) move(b board, a engine.Action, target engine.Pos) float64 {
@@ -253,6 +272,13 @@ func (p plan) move(b board, a engine.Action, target engine.Pos) float64 {
 		}
 		if occupied && !b.enemy(occupant.Owner) {
 			return 85 + p.t.merge // a power-up reaching its monster, or an ally's
+		}
+		if occupied {
+			// Eating a face-up enemy spell or trap clears the way; an unknown
+			// face-down card may be a monster that destroys ours instead.
+			if theirs := b.def(occupant.Num); theirs != nil && !occupant.FaceDown && !theirs.IsMonster() {
+				return 60
+			}
 		}
 		return 0
 	}
@@ -331,6 +357,12 @@ func (p plan) attack(b board, c engine.CardView, def *engine.CardDef, occupant e
 	}
 
 	if occupant.Hidden {
+		// Never bet the duel: a strong face-down monster wins the battle and
+		// the difference comes off our LP. Unless the duel is lost on points
+		// anyway, in a standoff that will run out the clock.
+		if power+b.me.LP <= gambleCeiling && (p.restless == 0 || !b.lateAndBehind()) {
+			return 0
+		}
 		boldness := p.t.boldness - p.restless*riskPerLevel
 		switch {
 		case power >= boldness+600:
@@ -636,7 +668,21 @@ func (p plan) spell(b board, spell engine.CardView, e *engine.Effect) float64 {
 		if theirMatch > myMatch {
 			return 100
 		}
-	case "destroyWeakest", "spellbindStrongest", "spellbindExcept":
+	case "destroyWeakest":
+		// The weakest face-up monster on the whole field, either side.
+		var weakest *engine.CardView
+		for _, c := range b.cards {
+			if def := b.def(c.Num); c.ID != spell.ID && !c.Hidden && !c.FaceDown && def != nil && def.IsMonster() {
+				if weakest == nil || c.Atk < weakest.Atk {
+					c := c
+					weakest = &c
+				}
+			}
+		}
+		if weakest != nil && b.enemy(weakest.Owner) {
+			return 100 + float64(weakest.Atk)/50
+		}
+	case "spellbindStrongest", "spellbindExcept":
 		if theirs > mine {
 			return 50
 		}

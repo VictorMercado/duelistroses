@@ -32,7 +32,7 @@ export function hintsFor(mode: Mode, choosing: boolean, toDefense: boolean, myTu
       ? [["CONFIRM", "Play"], ["UP", "Mark to fuse"], ["DETAILS", "Inspect"], ["CANCEL", "Back"]]
       : [["DETAILS", "Inspect"], ["CANCEL", "Close"]];
     default: return myTurn
-      ? [["CONFIRM", "Pick up"], ["HAND", "Summon"], ["NEXT", "Next piece"], ["DETAILS", "Inspect"], ["GRAVE", "Graveyard"]]
+      ? [["CONFIRM", "Select"], ["HAND", "Summon"], ["NEXT", "Next piece"], ["DETAILS", "Inspect"], ["GRAVE", "Graveyard"]]
       : [["HAND", "Hand"], ["DETAILS", "Inspect"], ["GRAVE", "Graveyard"]];
   }
 }
@@ -66,3 +66,7 @@ export function trackBarHeight(el: HTMLDivElement | null) {
   barObserver.observe(el);
 }
 
+
+/** True when a pending choice is one of graveyard cards: it is answered in the graveyard view. */
+export const isGraveChoice = (pending: { options?: { from?: number; }[]; } | undefined) =>
+  !!pending?.options?.length && pending.options.every((o) => o.from !== undefined);

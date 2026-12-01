@@ -11,8 +11,8 @@ import { useWakeLock } from "@/hooks/useWakeLock";
 import CardFace from "./CardFace";
 import { VoiceButton } from "./Voice";
 import { Countdown } from "./Hud";
-import { FuseBadge, StrengthChip } from "./GameOverlays";
-import { buttonColor, hintsFor, terrainOf, trackBarHeight, type Hint } from "@/game/hints";
+import { FuseBadge, GraveyardView, CardOverview } from "./GameOverlays";
+import { buttonColor, hintsFor, isGraveChoice, terrainOf, trackBarHeight, type Hint } from "@/game/hints";
 
 /**
  * A player's phone while an arena display shows the board: their hand, the
@@ -26,15 +26,20 @@ export default function Controller() {
   useWakeLock(true);
   const view = useGameStore((s) => s.view);
   const seat = useGameStore((s) => s.seat);
+  // The graveyard takes the screen while it is open: browsed and picked from by touch, no d-pad needed.
+  const browsingGrave = useInteraction((s) => s.mode.kind === "grave");
   if (!view) return null;
   const out = view.seats[seat] && !view.seats[seat].alive;
+  const graveOpen = browsingGrave || (view.pending?.seat === seat && isGraveChoice(view.pending));
 
   return (
-    <div className="absolute inset-0 z-10 flex select-none flex-col gap-2 bg-[radial-gradient(ellipse_at_top,#1c2a22,#050806_70%)] px-[max(0.5rem,env(safe-area-inset-left))] pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))] font-mono text-white [touch-action:manipulation]">
+    <div className="absolute inset-0 z-10 flex select-none flex-col gap-2 overflow-y-auto bg-[radial-gradient(ellipse_at_top,#1c2a22,#050806_70%)] px-[max(0.5rem,env(safe-area-inset-left))] pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))] font-mono text-white [touch-action:manipulation]">
       <Seats view={view} seat={seat} />
       <Notice />
       {out ? (
         <p className="m-auto max-w-xs text-center text-sm text-white/70">You are out of the duel. The rest of it plays on the arena display.</p>
+      ) : graveOpen ? (
+        <GraveyardView inline />
       ) : (
         <>
           <Focus view={view} />
@@ -119,7 +124,8 @@ function Focus({ view }: { view: GameView; }) {
   const line = modeLine(view, mode);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2 border border-white/15 bg-black/40 p-2">
+    // Never squeezed below a readable size on a short screen: the controller scrolls instead.
+    <div className="flex min-h-40 flex-1 flex-col gap-2 border border-white/15 bg-black/40 p-2">
       <div className="flex min-h-0 flex-1 gap-2">
         <button onClick={inspectCursorTile} className="flex w-1/2 min-w-0 flex-col overflow-hidden border-2 border-yellow-700 bg-black text-left" aria-label={`${terrain.name} terrain: details`}>
           <img src={terrain.textureUrl} alt="" className="min-h-0 w-full flex-1 object-cover" draggable={false} />
@@ -136,7 +142,7 @@ function Focus({ view }: { view: GameView; }) {
           <span className="w-full truncate text-center text-[11px] text-white/70">{name}</span>
         </button>
       </div>
-      <StrengthChip mode={mode} />
+      <CardOverview mode={mode} />
       {line && <p className="shrink-0 text-center text-[11px] text-sky-200">{line}</p>}
     </div>
   );
@@ -257,8 +263,9 @@ function Pad({ view, seat }: { view: GameView; seat: number; }) {
           <Hold action="DOWN" label="▼" className="col-start-2 row-start-3" />
         </div>
         <div className="grid h-40 w-40 shrink-0 grid-cols-3 grid-rows-3">
-          <Face action="HAND" glyph="Y" hints={hints} color="border-yellow-400 bg-yellow-800/80" className="col-start-2 row-start-1 h-14 w-14 justify-self-center" />
-          <Face action="FLIP" glyph="X" hints={hints} color="border-sky-400 bg-sky-800/80" className="col-start-1 row-start-2 h-14 w-14 self-center" />
+          {/* Y inspects (yellow, like Inspect everywhere); X summons (blue, like Summon and Play). */}
+          <Face action="DETAILS" glyph="Y" hints={hints} color="border-yellow-400 bg-yellow-800/80" className="col-start-2 row-start-1 h-14 w-14 justify-self-center" />
+          <Face action="HAND" glyph="X" hints={hints} color="border-sky-400 bg-sky-800/80" className="col-start-1 row-start-2 h-14 w-14 self-center" />
           <Face action="CANCEL" glyph="B" hints={hints} color="border-red-400 bg-red-800/80" className="col-start-3 row-start-2 h-14 w-14 self-center justify-self-end" />
           <Face action="CONFIRM" glyph="A" hints={hints} color="border-emerald-400 bg-emerald-800/80" className="col-start-2 row-start-3 h-14 w-14 justify-self-center self-end" />
         </div>
@@ -266,7 +273,7 @@ function Pad({ view, seat }: { view: GameView; seat: number; }) {
       <div className="flex gap-1">
         <Small action="PREV" hints={hints}>◀ LB</Small>
         <Small action="GRAVE" hints={hints}>Grave</Small>
-        <Small action="DETAILS" hints={hints}>Inspect</Small>
+        <Small action="FLIP" hints={hints}>{hints.find(([a]) => a === "FLIP")?.[1] ?? "Flip"}</Small>
         <Small action="POSITION" hints={hints}>{hints.find(([a]) => a === "POSITION")?.[1] ?? "Atk/Def"}</Small>
         <Small action="NEXT" hints={hints}>RB ▶</Small>
       </div>

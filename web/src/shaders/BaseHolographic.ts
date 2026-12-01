@@ -108,7 +108,9 @@ export const BaseHolographicMaterial = shaderMaterial(
     }
 
     void main() {
-      vec4 baseColor = texture2D(baseTexture, vUv);
+      // The art is marked sRGB, so it is read as linear light; the holo was
+      // tuned on the stored sRGB values and writes them straight out.
+      vec4 baseColor = sRGBTransferOETF(texture2D(baseTexture, vUv));
       
       // Calculate view vector
       vec3 viewDir = normalize(vViewPosition);

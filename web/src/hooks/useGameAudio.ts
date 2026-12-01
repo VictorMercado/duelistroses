@@ -29,6 +29,12 @@ function loadTracks(): Promise<Track[]> {
   return tracksPromise;
 }
 
+/** The player's pick, or on shuffle a random track, never the one just played when there is a choice. */
+function pickTrack(tracks: Track[], choice: string, last: string): Track {
+  const choices = tracks.length > 1 ? tracks.filter((t) => t.name !== last) : tracks;
+  return tracks.find((t) => t.name === choice) ?? choices[Math.floor(Math.random() * choices.length)];
+}
+
 /** A track's name for people: "VS_The_End" reads "VS The End". */
 export const trackTitle = (name: string) => name.replace(/_/g, ' ');
 
@@ -41,6 +47,8 @@ export const trackTitle = (name: string) => name.replace(/_/g, ' ');
 export function useGameAudio() {
   // A phone used as a controller leaves the music to the arena display.
   const inGame = useGameStore((s) => s.view !== null && selectRole(s) !== 'controller');
+  // In a room (joining, or waiting for the duel): the next track is decoded, ready to start.
+  const inRoom = useGameStore((s) => s.status !== 'idle');
   const [isPlaying, setIsPlaying] = useState(false);
   const [volume, setVolume] = useState(savedVolume);
   const [tracks, setTracks] = useState<string[]>([]);
@@ -50,6 +58,8 @@ export function useGameAudio() {
   const [choice, setChoice] = useState(() => read('musicTrack') ?? '');
   const choiceRef = useRef(choice);
   const lastTrack = useRef<string>('');
+  /** The track the next duel opens with, picked ahead so it can be loaded before it starts. */
+  const upcoming = useRef<Track | null>(null);
   // Bumped whenever playback changes, so a track that finished loading late
   // does not start over one chosen after it.
   const generation = useRef(0);
@@ -60,14 +70,13 @@ export function useGameAudio() {
     setIsPlaying(false);
   }, []);
 
-  /** Plays the player's pick, or on shuffle a random track. */
+  /** Plays the player's pick, or on shuffle a random track: the one loaded ahead, if any. */
   const playNext = useCallback(async () => {
     const run = ++generation.current;
     const tracks = await loadTracks();
     if (run !== generation.current || tracks.length === 0) return;
-    // Shuffle never plays the same track twice in a row when there is a choice.
-    const choices = tracks.length > 1 ? tracks.filter((t) => t.name !== lastTrack.current) : tracks;
-    const track = tracks.find((t) => t.name === choiceRef.current) ?? choices[Math.floor(Math.random() * choices.length)];
+    const track = upcoming.current ?? pickTrack(tracks, choiceRef.current, lastTrack.current);
+    upcoming.current = null;
     lastTrack.current = track.name;
     setTrack(track.name);
 
@@ -77,7 +86,9 @@ export function useGameAudio() {
       if (run === generation.current) setIsPlaying(true);
     } catch {
       if (run !== generation.current) return;
-      // The browser blocked playback until the page is interacted with: start on the first tap or key.
+      // The sound is held back: by the browser until the page is touched, or by an audio
+      // device still waking up. Playing as soon as it is let out, or on the first tap or key.
+      music.whenRunning().then(() => run === generation.current && setIsPlaying(true));
       const retry = () => {
         window.removeEventListener('pointerdown', retry);
         window.removeEventListener('keydown', retry);
@@ -96,11 +107,42 @@ export function useGameAudio() {
     return () => { live = false; };
   }, []);
 
-  // A duel starting starts the music; leaving it stops it.
+  // The first tap or key press lets the page play sound, so the music can start the
+  // moment the duel does: that comes from the server, not from a tap.
   useEffect(() => {
+    const unlock = () => {
+      music.unlock();
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+    window.addEventListener('pointerdown', unlock);
+    window.addEventListener('keydown', unlock);
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
+
+  // The next duel's track, ready before it starts: downloaded while in the menu
+  // (small), decoded once in a room (large, and only moments before it plays).
+  useEffect(() => {
+    if (inGame || read('musicMuted') === '1') return;
+    let live = true;
+    loadTracks().then((list) => {
+      if (!live || list.length === 0) return;
+      upcoming.current ??= pickTrack(list, choiceRef.current, lastTrack.current);
+      if (inRoom) music.preload(upcoming.current, ASSET_URL);
+      else music.prefetch(upcoming.current, ASSET_URL);
+    });
+    return () => { live = false; };
+  }, [inGame, inRoom, choice]);
+
+  // A duel starting starts the music; leaving it stops it. Only leaving: stopping as
+  // the duel starts would throw away the track loaded ahead for it.
+  useEffect(() => {
+    if (!inGame) return;
     // playNext only sets state after the track list and audio have loaded.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (inGame && read('musicMuted') !== '1') playNext();
+    if (read('musicMuted') !== '1') playNext();
     return stop;
   }, [inGame, playNext, stop]);
 
@@ -127,6 +169,7 @@ export function useGameAudio() {
   /** Picks a track by name (empty for shuffle) and, in a duel, plays it now. */
   const chooseTrack = useCallback((name: string) => {
     choiceRef.current = name;
+    upcoming.current = null; // the next duel opens with the new pick
     setChoice(name);
     write('musicTrack', name);
     if (!inGame) return;

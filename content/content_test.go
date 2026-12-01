@@ -35,20 +35,20 @@ func TestRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	good := starters[0]
-	if p := CheckDeck(catalog, good.Name, good.LeaderNum, good.Cards); p != "" {
+	if p := CheckDeck(catalog, good.Name, good.LeaderNum, good.Cards, nil); p != "" {
 		t.Fatalf("starter rejected: %s", p)
 	}
-	if CheckDeck(catalog, "", good.LeaderNum, good.Cards) == "" {
+	if CheckDeck(catalog, "", good.LeaderNum, good.Cards, nil) == "" {
 		t.Error("nameless deck accepted")
 	}
-	if CheckDeck(catalog, "x", good.LeaderNum, good.Cards[:39]) == "" {
+	if CheckDeck(catalog, "x", good.LeaderNum, good.Cards[:39], nil) == "" {
 		t.Error("39 card deck accepted")
 	}
 	four := slices.Clone(good.Cards)
 	for i := range 4 {
 		four[i] = good.LeaderNum
 	}
-	if CheckDeck(catalog, "x", good.LeaderNum, four) == "" {
+	if CheckDeck(catalog, "x", good.LeaderNum, four, nil) == "" {
 		t.Error("four copies accepted")
 	}
 	// The Egyptian Gods are in the catalog, each on a template of its own, but locked.
@@ -65,10 +65,10 @@ func TestRules(t *testing.T) {
 		}
 		withGod := slices.Clone(good.Cards)
 		withGod[0] = num
-		if p := CheckDeck(catalog, "x", good.LeaderNum, withGod); p != god.Name+" is locked." {
+		if p := CheckDeck(catalog, "x", good.LeaderNum, withGod, nil); p != god.Name+" is locked." {
 			t.Errorf("deck with %s: %q", god.Name, p)
 		}
-		if CheckDeck(catalog, "x", num, good.Cards) == "" {
+		if CheckDeck(catalog, "x", num, good.Cards, nil) == "" {
 			t.Errorf("%s accepted as leader", god.Name)
 		}
 	}
@@ -208,13 +208,50 @@ func TestFusionTable(t *testing.T) {
 		{535, 7, 538},  // Thunder Dragon + a 2000+ ATK Dragon = Twin-Headed Thunder Dragon
 		{535, 535, -1}, // two Thunder Dragons is the card game's recipe, not this game's
 		{799, 7, 501},  // Metalmorph + Red-Eyes B. Dragon = Red-Eyes Black Metal Dragon (a spell as material)
-		{0, 0, -1},     // Blue-Eyes has nothing stronger to become
+		{0, 0, -1},     // Blue-Eyes has nothing stronger to become (Blue-Eyes Ultimate Dragon is a ritual)
 		{60, 907, 908}, // Dark Magician + Buster Blader = Dark Paladin, ahead of the type pairs
 		{907, 60, 908}, // either order
 	}
 	for _, c := range cases {
 		if got := fuse(c.a, c.b); got != c.want {
 			t.Errorf("%s + %s = %d, want %d", catalog.Card(c.a).Name, catalog.Card(c.b).Name, got, c.want)
+		}
+	}
+}
+
+func TestCategories(t *testing.T) {
+	catalog, _, err := embeddedCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		Cards []struct {
+			Name     string   `json:"name"`
+			Category string   `json:"category"`
+			Traits   []string `json:"traits"`
+		} `json:"cards"`
+	}
+	if err := json.Unmarshal(catalog.payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]string{}
+	for _, c := range payload.Cards {
+		if c.Category == "" {
+			t.Fatalf("%s has no category", c.Name)
+		}
+		byName[c.Name] = c.Category
+		if testing.Verbose() {
+			t.Logf("%-32s %-24s %v", c.Name, c.Category, c.Traits)
+		}
+	}
+	for name, want := range map[string]string{
+		"Blue-Eyes White Dragon": "Normal Monster",
+		"Mirror Wall":            "Continuous Trap",
+		"Legendary Sword":        "Power-up Spell",
+		"Forest":                 "Field Spell",
+	} {
+		if got, ok := byName[name]; ok && got != want {
+			t.Errorf("%s: %q, want %q", name, got, want)
 		}
 	}
 }

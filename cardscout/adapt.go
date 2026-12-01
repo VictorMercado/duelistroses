@@ -37,14 +37,14 @@ type adaptResult struct {
 }
 
 // adapt asks Claude how a card could work in this game. first is the
-// opening message (text, and the card image for an upload); upload says the
-// card is an image Claude must read, of any kind, rather than a Synchro
-// described in text.
-func (s *Scout) adapt(ctx context.Context, first []anthropic.ContentBlockParamUnion, upload bool) (res adaptResult, err error) {
+// opening message (text, and the card image for an upload). card is the card
+// as the card database describes it, or nil for an upload: an image Claude
+// must read, of any kind.
+func (s *Scout) adapt(ctx context.Context, first []anthropic.ContentBlockParamUnion, card *SourceCard) (res adaptResult, err error) {
 	catalog := s.Content.Catalog()
-	brief := synchroBrief
-	if upload {
-		brief = uploadBrief
+	upload, kind, brief := card == nil, "", uploadBrief
+	if card != nil {
+		kind, brief = kindOf(card), briefFor(card)
 	}
 	system := strings.Replace(scoutPrompt, "{{BRIEF}}", brief, 1) + "\n\n" + s.Lab.Reference(catalog)
 	tools := append(cardlab.LookupTools(), suggestTool(upload))
@@ -90,7 +90,7 @@ func (s *Scout) adapt(ctx context.Context, first []anthropic.ContentBlockParamUn
 			}
 			raw := []byte(b.JSON.Input.Raw())
 			if b.Name == "suggest_options" {
-				opts, note, read, problem := s.checkOptions(raw, upload)
+				opts, note, read, problem := s.checkOptions(raw, kind)
 				if problem == "" {
 					res.Options, res.Note, res.Read = opts, note, read
 					return res, nil
@@ -160,8 +160,10 @@ func suggestTool(upload bool) anthropic.ToolUnionParam {
 
 // checkOptions checks every option's card. problem is what to tell Claude
 // when one is refused ("" when all are fine). For an upload, every option
-// must be the kind of card Claude read; a scouted Synchro must be a monster.
-func (s *Scout) checkOptions(raw []byte, upload bool) (options []Option, note string, read *cardRead, problem string) {
+// must be the kind of card Claude read; a card from the card database must
+// keep its kind (see kindOf). kind is "" for an upload.
+func (s *Scout) checkOptions(raw []byte, kind string) (options []Option, note string, read *cardRead, problem string) {
+	upload := kind == ""
 	var in struct {
 		Options []struct {
 			Title        string          `json:"title"`
@@ -178,7 +180,6 @@ func (s *Scout) checkOptions(raw []byte, upload bool) (options []Option, note st
 	if len(in.Options) < 1 || len(in.Options) > maxOptions {
 		return nil, "", nil, fmt.Sprintf("give 1 to %d options", maxOptions)
 	}
-	kind := "monster"
 	if upload {
 		if in.Read == nil || strings.TrimSpace(in.Read.Name) == "" || in.Read.Kind == "" {
 			return nil, "", nil, "card_read (with name, kind, card_type and text) is required: say what you read on the card"
@@ -242,7 +243,29 @@ func withoutNum(raw json.RawMessage) json.RawMessage {
 	return out
 }
 
-// describeSource is a scouted Synchro as Claude is first shown it.
+// kindOf is the kind a card from the card database becomes here: its
+// monsters of every summon type are monsters, a Ritual Spell is "ritual".
+func kindOf(c *SourceCard) string {
+	switch {
+	case strings.Contains(c.Type, "Spell") && c.Race == "Ritual":
+		return "ritual"
+	case strings.Contains(c.Type, "Spell"):
+		return "spell"
+	case strings.Contains(c.Type, "Trap"):
+		return "trap"
+	}
+	return "monster"
+}
+
+// briefFor is how Claude is told about a card from the card database.
+func briefFor(c *SourceCard) string {
+	if c.Type == "Synchro Monster" || c.Type == "Synchro Tuner Monster" {
+		return synchroBrief
+	}
+	return libraryBrief
+}
+
+// describeSource is a card from the card database as Claude is first shown it.
 func describeSource(c *SourceCard, feedback string) string {
 	stat := func(v *int) string {
 		if v == nil {
@@ -292,6 +315,9 @@ Look at existing cards that use an op before using it (search_cards with op), ru
 
 const synchroBrief = `THE CARD YOU GET
 A Synchro Monster from the card database, described in text. It becomes an ordinary monster in the deck (kind "monster"), summoned by paying its level in stars, which already makes high-level monsters slow to bring out. Drop the material line ("1 Tuner + 1 or more non-Tuner monsters"). Its effect is what needs translating, if it has one.`
+
+const libraryBrief = `THE CARD YOU GET
+A card from the card database, described in text, that the administrator picked from the card library to bring into the game: it can be any monster, spell or trap. Every option keeps its kind (a monster of any summon type stays kind "monster", a Spell stays "spell" or, for a Ritual Spell, "ritual", a Trap stays "trap"). Monsters are summoned by paying their level in stars, so drop material lines, summon conditions and tribute requirements; Xyz monsters use their rank as level and Link monsters a level that fits their strength. Its effect is what needs translating, if it has one.`
 
 const uploadBrief = `THE CARD YOU GET
 An image of a real card that the administrator wants in the game: it can be any monster, spell or trap. First read it carefully: name, card type, monster type, attribute, stars, ATK/DEF and the whole text box, word for word. Report exactly what is printed in card_read (that is shown next to your options), then adapt it. Every option keeps the card's kind (card_read.kind). If something on the image is unreadable, give your best reading and say so in note.`

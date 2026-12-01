@@ -58,9 +58,14 @@ export function ArenaOptions({ compact = false }: { compact?: boolean; }) {
       <span className="ml-2 text-white/50">View</span>
       <button className={chip(!flat)} onClick={() => ui.setArenaFlat(false)} title="Seen at an angle, for a screen standing up">Tilted</button>
       <button className={chip(flat)} onClick={() => ui.setArenaFlat(true)} title="Seen straight down, for a screen lying on a table">Flat</button>
-      <span className="ml-2 text-white/50">D-pads</span>
-      <button className={chip(!seatControls)} onClick={() => ui.setArenaSeatControls(false)} title="Up on every phone is up on this screen">Follow screen</button>
-      <button className={chip(seatControls)} onClick={() => ui.setArenaSeatControls(true)} title="Up on each phone is away from that player's edge of the board: for a table everyone sits around">Follow each player's side</button>
+      {/* A standing screen is seen by everyone from the same side, so its d-pads always follow it. */}
+      {flat && (
+        <>
+          <span className="ml-2 text-white/50">D-pads</span>
+          <button className={chip(!seatControls)} onClick={() => ui.setArenaSeatControls(false)} title="Up on every phone is up on this screen">Follow screen</button>
+          <button className={chip(seatControls)} onClick={() => ui.setArenaSeatControls(true)} title="Up on each phone is away from that player's edge of the board: for a table everyone sits around">Follow each player's side</button>
+        </>
+      )}
     </div>
   );
 }

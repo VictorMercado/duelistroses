@@ -2,6 +2,8 @@ import { reportError } from '@/net/errorReport';
 import { ASSET_URL } from '@/const';
 import { selectRole, useGameStore } from '@/stores/gameStore';
 
+type Ctx = AudioContext;
+
 const FILES = {
   move: 'movement.wav', select: 'select.wav', blip: 'blip.wav', cant: 'youcant.wav', cancel: 'cancel.wav', infoUp: 'infoup.wav',
   destroyed: 'destroyed.wav', spell: 'magic1.wav', trap: 'trap.wav', powerup: 'powerup.wav',
@@ -10,7 +12,62 @@ const FILES = {
   lifePoints: 'lifepoints.wav', lifeAttack: 'fireInflictLifePoints.wav', hurt: 'hurt.wav',
 } as const;
 
-export type Sfx = keyof typeof FILES;
+/*
+ * Sounds made on the spot with Web Audio instead of loaded from a file: the
+ * wind of a slash is filtered noise swept from high to low, and the cut adds
+ * a short metallic ring. They cost nothing to download.
+ */
+const SYNTH = {
+  /** A blade of wind flying past: a falling whoosh. */
+  whoosh: (ctx: Ctx, out: AudioNode) => windNoise(ctx, out, 0.42, 5200, 700, 1),
+  /** The wind cutting through a card: a sharp swish and a ring. */
+  slash: (ctx: Ctx, out: AudioNode) => { windNoise(ctx, out, 0.22, 9000, 1800, 1.3); ring(ctx, out, 2600, 0.35, 0.28); ring(ctx, out, 3900, 0.18, 0.15); },
+} as const;
+
+export type Sfx = keyof typeof FILES | keyof typeof SYNTH;
+
+let noise: AudioBuffer | null = null;
+/** Band-passed white noise whose pitch falls from `from` to `to` Hz over `seconds`, struck hard and dying away. */
+function windNoise(ctx: Ctx, out: AudioNode, seconds: number, from: number, to: number, level: number) {
+  if (!noise || noise.sampleRate !== ctx.sampleRate) {
+    noise = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.6), ctx.sampleRate);
+    const data = noise.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  }
+  const now = ctx.currentTime;
+  const source = ctx.createBufferSource();
+  source.buffer = noise;
+  const band = ctx.createBiquadFilter();
+  band.type = 'bandpass';
+  band.Q.value = 1.4;
+  band.frequency.setValueAtTime(from, now);
+  band.frequency.exponentialRampToValueAtTime(to, now + seconds);
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.exponentialRampToValueAtTime(level, now + 0.012);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + seconds);
+  source.connect(band).connect(gain).connect(out);
+  source.start(now);
+  source.stop(now + seconds + 0.05);
+}
+
+/** A struck metal tone at `hz`, fading over `seconds`. */
+function ring(ctx: Ctx, out: AudioNode, hz: number, seconds: number, level: number) {
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  osc.type = 'triangle';
+  osc.frequency.setValueAtTime(hz, now);
+  osc.frequency.exponentialRampToValueAtTime(hz * 0.92, now + seconds);
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.exponentialRampToValueAtTime(level, now + 0.004);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + seconds);
+  osc.connect(gain).connect(out);
+  osc.start(now);
+  osc.stop(now + seconds + 0.05);
+}
+
+const isSynth = (name: Sfx): name is keyof typeof SYNTH => name in SYNTH;
 
 /**
  * Where a sound belongs, for a room with an arena display (see ScreenRole):
@@ -31,7 +88,7 @@ export type SfxChannel = 'field' | 'hand';
 const CHANNEL: Record<Sfx, SfxChannel> = {
   move: 'field', destroyed: 'field', spell: 'field', trap: 'field', powerup: 'field', bind: 'field',
   terrain: 'field', endTurn: 'field', cardIn: 'field', bonk: 'field',
-  lifePoints: 'field', lifeAttack: 'field', hurt: 'field',
+  lifePoints: 'field', lifeAttack: 'field', hurt: 'field', whoosh: 'field', slash: 'field',
   select: 'hand', blip: 'hand', cant: 'hand', cancel: 'hand', infoUp: 'hand', flip: 'hand',
 };
 
@@ -59,7 +116,6 @@ function buzz(name: Sfx) {
  * opponent's moves), stayed silent. A context needs unlocking once, on the
  * first tap or key press, and then plays whatever starts it.
  */
-type Ctx = AudioContext;
 const AudioCtor: (new () => Ctx) | undefined = typeof window === 'undefined'
   ? undefined
   : window.AudioContext ?? (window as unknown as { webkitAudioContext?: new () => Ctx; }).webkitAudioContext;
@@ -75,7 +131,7 @@ function audioContext(): Ctx | null {
   return context;
 }
 
-function load(name: Sfx): Promise<AudioBuffer | null> {
+function load(name: keyof typeof FILES): Promise<AudioBuffer | null> {
   let buffer = buffers.get(name);
   if (!buffer) {
     const ctx = audioContext();
@@ -125,7 +181,7 @@ unlockOnGesture();
 
 /** Fetches every effect now, so the first time one plays it is not late. */
 export function preloadSfx() {
-  for (const name of Object.keys(FILES) as Sfx[]) load(name);
+  for (const name of Object.keys(FILES) as (keyof typeof FILES)[]) load(name);
 }
 
 /** Sounds that come with a lead-in: the card is hit first, then breaks 400ms later. */
@@ -151,6 +207,16 @@ export function playSfx(name: Sfx, volume = 0.5, channel: SfxChannel = CHANNEL[n
 
 function playVoice(name: Sfx, volume: number) {
   const ctx = audioContext();
+  if (isSynth(name)) {
+    // Without Web Audio there is no way to make them: silence.
+    if (!ctx) return;
+    keepAwake(ctx);
+    const gain = ctx.createGain();
+    gain.gain.value = volume;
+    gain.connect(ctx.destination);
+    SYNTH[name](ctx, gain);
+    return;
+  }
   if (!ctx) { playElement(name, volume); return; }
   keepAwake(ctx);
   load(name).then((buffer) => {
@@ -164,7 +230,7 @@ function playVoice(name: Sfx, volume: number) {
   }).catch(() => { });
 }
 
-function playElement(name: Sfx, volume: number) {
+function playElement(name: keyof typeof FILES, volume: number) {
   let audio = elements.get(name);
   if (!audio) {
     audio = new Audio(`${ASSET_URL}/audio/${FILES[name]}`);

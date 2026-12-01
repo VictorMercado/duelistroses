@@ -89,7 +89,8 @@ type Effect struct {
 	MaxAtk  int      `json:"maxAtk,omitempty"`
 	MinAtk  int      `json:"minAtk,omitempty"`
 	// Traps only: what sets it off ("move", "attack", "spell") and how far it
-	// reaches ("limited" = the eight surrounding squares, "full" = anywhere).
+	// reaches ("limited" = the four squares north, south, east and west of it, as in
+	// Duelists of the Roses; "full" = anywhere).
 	Trigger string `json:"trigger,omitempty"`
 	Range   string `json:"range,omitempty"`
 	// Rituals only: the monster summoned (a pointer, since card 0 is a real
@@ -215,6 +216,10 @@ type Card struct {
 	// Shared is a monster fused from two teammates' monsters: whichever of
 	// the team is taking its turn controls it.
 	Shared bool
+
+	// Materials are the two cards a fusion monster was fused from, for
+	// abilities that bring them back (Valkyrion's unfuse).
+	Materials []Material
 
 	// Granted are abilities a power-up gave this card.
 	Granted []*Effect
@@ -392,6 +397,9 @@ type Game struct {
 	// shielded marks teams a White Hole protects while a spell resolves.
 	shielded map[int]bool
 	events   []Event
+	// beat numbers the steps of what an action sets off, in the order they
+	// should be shown (see Event.Beat); beatHold > 0 keeps the current one.
+	beat, beatHold int
 	// chain, while cards played together are merging, collects each step
 	// for the fusionChain event.
 	chain *[]ChainStep
@@ -412,6 +420,18 @@ type Event struct {
 	// Steps is set on a fusionChain event: the merges of cards played
 	// together, in the order they happened.
 	Steps []ChainStep `json:"steps,omitempty"`
+	// Beat groups events into the steps of what happened, for the client to
+	// show one after another: a fusion, then the card it made landing, then
+	// that card crushed by its terrain. Events of one step share a number;
+	// the numbers only grow. 0 is an event from before beats existed.
+	Beat int `json:"beat,omitempty"`
+}
+
+// Material is a card fused into a fusion monster: its number and the seat
+// whose graveyard it went to.
+type Material struct {
+	Num  int
+	Home int
 }
 
 // ChainStep is one merge of a fusion chain: Add came to Base and Result is

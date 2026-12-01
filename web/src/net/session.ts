@@ -6,11 +6,14 @@ import { playSfx, playSfxBatch, preloadSfx, type Sfx } from '@/game/sfx';
 import { readyCards } from '@/game/preload';
 
 import { useFusionStore } from '@/stores/fusionStore';
+import { showBanner, useStageStore } from '@/stores/stageStore';
+import { director, pause, type ShowRun } from '@/game/director';
+import { initialStage, splitBeats, stageStep } from '@/game/beats';
 import { showDestiny } from '@/stores/destinyStore';
 import { celebrateRarity } from '@/stores/rarityStore';
-import { showFlash, type FlashCard } from '@/stores/activationStore';
+import { clearActivations, flashHeld, showFlash, whenUnheld, type FlashCard } from '@/stores/activationStore';
 import { wsUrl } from './api';
-import { voice } from './voice';
+import { useVoiceStore, voice } from './voice';
 import { crumb, reportError } from './errorReport';
 import type { Action, AdminTool, GameEvent, GameView, LobbyMessage, RoomInfo, Selection, ServerMessage } from './protocol';
 import { rarityInfo } from '@/const';
@@ -22,6 +25,17 @@ const FIRST_STATE_WAIT_MS = 3000;
 type Listener = (ackId: number | undefined, error?: string) => void;
 
 const MAX_RECONNECTS = 6;
+
+/** How long a step waits for a card put on the board to land, before what follows it. */
+const LAND_MS = 650;
+/** How long a step that changes the board but has no popup or effect of its own is given to be seen. */
+const STEP_MS: Record<string, number> = { attack: 700, move: 380, position: 300, reveal: 380, summon: 450, leader: 380, damage: 500, terrain: 450, control: 450 };
+/** How long a spell with no effect of its own on the board glows where it was cast before what it destroyed is heard. */
+const CAST_GLOW_MS = 550;
+/** The longest one fusion chain may play before the duel goes on without it. */
+const FUSION_CAP_MS = 15000;
+/** Reasons a card left the field as part of a merge: fused, knocked out by a newer card, or used up as a power-up. */
+const MERGED = new Set(['fusion', 'replaced', 'used']);
 
 /** Spell effects that strike down the caster's row and column: Raigeki's lightning (see components/game/Lightning). */
 export const CROSS_STRIKES = new Set(['destroyCross', 'destroySpellsCross']);
@@ -39,8 +53,6 @@ class Session {
   private room = '';
   /** A state has arrived on this connection (see FIRST_STATE_WAIT_MS). */
   private dealt = false;
-  /** The states being applied, in order. */
-  private states: Promise<unknown> = Promise.resolve();
   private watch: string | undefined;
   private cursorTimer: ReturnType<typeof setTimeout> | null = null;
   private cursorSent = 0;
@@ -65,6 +77,8 @@ class Session {
       window.addEventListener('online', wake);
       document.addEventListener('visibilitychange', wake);
     }
+    // A phone used as a controller has no board: it only follows along.
+    director.setAudience(() => selectRole(useGameStore.getState()) !== 'controller');
     voice.setSender((message) => { if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(message)); });
   }
 
@@ -110,8 +124,8 @@ class Session {
       this.ws.close(1000);
       this.ws = null;
     }
+    this.cut();
     useGameStore.getState().reset();
-    useFusionStore.getState().clear();
     this.predicted.clear();
     this.served = null;
   }
@@ -146,8 +160,16 @@ class Session {
    * lands as is, with no animation or sound: a jump, not a step.
    */
   playback(seq: number, state: GameView, events: GameEvent[] = []) {
-    if (!events.length) useFusionStore.getState().clear();
+    if (!events.length) this.cut();
     this.handle({ t: 'state', seq, state, events });
+  }
+
+  /** Stops whatever is being shown and drops what is waiting (leaving, or a replay jumping). */
+  private cut() {
+    director.reset();
+    useFusionStore.getState().clear();
+    useStageStore.getState().clear();
+    clearActivations();
   }
 
   /**
@@ -222,8 +244,8 @@ class Session {
   }
 
   /** As the arena display: how it has turned the board, for the phones' d-pads (see Room.orient). */
-  orient(quarters: number, seatControls: boolean) {
-    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ t: 'orient', num: quarters, on: seatControls }));
+  orient(quarters: number, seatControls: boolean, flat: boolean) {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ t: 'orient', num: quarters, on: seatControls, flat }));
   }
 
   /** Whether we joined the room as its arena display. */
@@ -336,6 +358,8 @@ class Session {
         voice.rejoin(); // a new connection starts out of voice
         break;
       case 'voice':
+        // A message with it: the host has kept us out of voice chat.
+        if (message.message) { voice.leave(false); useVoiceStore.setState({ error: message.message }); break; }
         voice.onRoster(message.cid, message.peers ?? [], message.ice);
         break;
       case 'rtc':
@@ -345,33 +369,18 @@ class Session {
         store.setRoom(message.room);
         break;
       case 'state': {
-        // The first state of a connection waits (briefly) for its cards' art,
-        // so the opening hand can be played the moment the duel shows. States
-        // are applied one after another, in the order they came.
+        // States are shown one after another, in the order they came, each
+        // step by step (see present). The first state of a connection waits
+        // (briefly) for its cards' art, so the opening hand can be played the
+        // moment the duel shows.
         const first = !this.dealt;
         this.dealt = true;
-        this.states = this.states
-          .then(() => ensureCatalog().catch(() => { }))
-          .then(() => (first ? readyCards([...message.state.hand, ...message.state.cards].map((c) => c.num), FIRST_STATE_WAIT_MS) : undefined))
-          .then(() => {
-          const events = message.events ?? [];
-          // Queued before the state lands, so the card the chain became stays
-          // hidden on the board until its animation has played.
-          const chained = this.queueFusions(message.seq, events);
-          // The sounds we played when sending the action this answers.
-          const heard = new Set(message.id ? this.predicted.get(message.id) : []);
-          if (message.id) this.predicted.delete(message.id);
-          useGameStore.getState().applyState(message.state, events, message.deadline ?? 0, message.id);
-          // A card just drawn: its art, ready before it is played.
-          void readyCards(message.state.hand.map((c) => c.num), 0);
-          const sounds: [Sfx, number?][] = [];
-          for (const event of events) this.report(event, sounds, chained);
-          this.announce(events, chained.size > 0);
-          // The animation plays the merges' sounds as each one happens.
-          const fresh = sounds.filter(([name]) => !heard.has(name));
-          playSfxBatch(chained.size ? fresh.filter(([name]) => name !== 'bonk' && name !== 'powerup' && name !== 'cardIn') : fresh);
-          this.listeners.forEach((listener) => listener(message.id));
-        }).catch((error) => console.error('applying a state failed', error));
+        const ready = ensureCatalog().catch(() => { })
+          .then(() => (first ? readyCards([...message.state.hand, ...message.state.cards].map((c) => c.num), FIRST_STATE_WAIT_MS) : undefined));
+        void director.enqueue(async (run) => {
+          await ready;
+          if (run.live) await this.present(message, run);
+        });
         break;
       }
       case 'error':
@@ -408,67 +417,149 @@ class Session {
   }
 
   /**
-   * What an update set off, in one popup in the middle of the screen: the
-   * cards whose effects went off, then every card that left the field or the
-   * hand for the graveyard (or was banished), whatever the reason. A spell
-   * already shown going off is not shown again for being used up, and the
-   * cards our own fusions from the hand used up or knocked out are left out (we know). After a
-   * fusion the popup waits for its animation, so it does not cover it.
+   * Shows one server state: applies it, then plays what it set off one step
+   * at a time (see game/director and game/beats). Until a step plays, the
+   * board still shows the cards it takes away and hides the ones it brings in.
+   *
+   * A fusion chain is announced (when it is not ours), played back, then its
+   * card lands, then the cards it used up go to the graveyard, then whatever
+   * happens to the card next (crushed by its terrain...) follows as its own step.
    */
-  private announce(events: GameEvent[], afterFusion: boolean) {
+  private async present(message: Extract<ServerMessage, { t: 'state'; }>, run: ShowRun) {
+    const events = message.events ?? [];
+    const store = useGameStore.getState();
+    const prior = store.view;
+    // The sounds we played when sending the action this answers.
+    const heard = new Set(message.id ? this.predicted.get(message.id) : []);
+    if (message.id) this.predicted.delete(message.id);
+    const chained = chainsOf(events);
+
+    useStageStore.getState().set(initialStage(prior, message.state, events));
+    store.applyState(message.state, message.deadline ?? 0, message.id);
+    // A card just drawn: its art, ready before it is played.
+    void readyCards(message.state.hand.map((c) => c.num), 0);
+    this.listeners.forEach((listener) => listener(message.id));
+
+    // Cards a merge used up, shown going to the graveyard once the card they made has landed.
+    const merged: FlashCard[] = [];
+    for (const [i, step] of splitBeats(events).entries()) {
+      if (!run.live) return;
+      await this.playStep(step, i, { run, seq: message.seq, events, prior, view: message.state, heard, chained, merged });
+    }
+    if (merged.length && run.live) await this.popup(run, merged.splice(0));
+  }
+
+  /** One step of a state (see present). */
+  private async playStep(step: GameEvent[], index: number, ctx: {
+    run: ShowRun; seq: number; events: GameEvent[]; prior: GameView | null; view: GameView;
+    heard: Set<Sfx>; chained: Map<number, boolean>; merged: FlashCard[];
+  }) {
+    const { run } = ctx;
+    const store = useGameStore.getState();
+    const perspective = store.seat >= 0 ? store.seat : store.watch;
+    const chains = step.filter((e) => e.type === 'fusionChain' && e.steps?.length);
+
+    // 1. Someone else's fusion is announced as it plays (step 4), not before
+    // (a chain of power-ups only just plays).
+    const announce = (chain: GameEvent) => chain.seat !== perspective && chain.steps!.some((s) => s.kind === 'fuse');
+
+    const sounds: [Sfx, number?][] = [];
+    for (const event of step) this.report(event, sounds, ctx.chained);
+    // A fusion chain plays the merges' sounds as each one happens.
+    const fresh = sounds.filter(([name]) => !ctx.heard.has(name))
+      .filter(([name]) => !ctx.chained.size || (name !== 'bonk' && name !== 'powerup' && name !== 'cardIn'));
+    const { cards: shown, merged } = this.popupCards(step, ctx.events, chains.length > 0);
+    let cards = shown;
+
+    // 2. A spell or trap going off is announced in a popup of its own, while
+    // its effect plays on the board at the same time (step 3); the cards it
+    // destroys are heard as that effect ends, and shown once both are over.
+    const casts = !run.hurry && step.some((e) => (e.type === 'spell' || e.type === 'trap') && e.num != null && e.num >= 0);
+    const later = casts ? fresh.filter(([name]) => name === 'destroyed') : [];
+    playSfxBatch(casts ? fresh.filter(([name]) => name !== 'destroyed') : fresh);
+    // Queued before the board's effects hear of the step, so a hold they put
+    // on the popups (holdFlash) holds only the ones after it.
+    const announced = casts ? this.popup(run, cards.filter((c) => !c.destroyed)) : null;
+    if (casts) cards = cards.filter((c) => c.destroyed);
+
+    // 3. The board catches up to this step, and its events go out to the
+    // board's effects.
+    useStageStore.getState().advance(stageStep(step, ctx.prior, ctx.view));
+    store.publishEvents(step);
+    if (later.length) {
+      // Lightning, a vortex... hold the popups while they play (see holdFlash);
+      // a spell with none just glows where it was cast for a moment.
+      if (flashHeld()) await run.step(() => whenUnheld(), 6500);
+      else await pause(run, CAST_GLOW_MS);
+      playSfxBatch(later);
+    }
+    // The announcement plays out before anything after it.
+    if (announced) await announced;
+    if (!run.live) return;
+
+    // 4. The fusion chain plays, in front of the board.
+    for (const [i, chain] of chains.entries()) {
+      if (run.hurry) continue;
+      const key = `${ctx.seq}:${index}:${i}`;
+      const after = ctx.events.slice(ctx.events.indexOf(chain) + 1);
+      const summon = after.find((e) => e.type === 'summon' && e.seat === chain.seat);
+      // The banner shows over the fusion while it plays, which outlasts it.
+      if (announce(chain)) void showBanner('FUSION', this.seatName(chain.seat), chain.seat, true);
+      useFusionStore.getState().push({ key, seat: chain.seat, steps: chain.steps!, resultId: summon?.cardId ?? -1, mine: chain.seat === perspective });
+      await run.step(() => untilFused(key), FUSION_CAP_MS);
+      // Cut short (a hidden tab, a stalled frame): the board goes on without it.
+      useFusionStore.getState().finish(key);
+    }
+
+    // 5. What the step did, in a popup: the effects that went off (unless
+    // announced already) and the cards that left the field. A merge's cards
+    // wait for the card they made.
+    ctx.merged.push(...merged);
+    const lands = step.some((e) => e.type === 'summon');
+    if (lands && ctx.merged.length) {
+      await pause(run, LAND_MS);
+      cards.unshift(...ctx.merged.splice(0));
+    }
+    if (cards.length) await this.popup(run, cards);
+    else await pause(run, Math.max(0, ...step.map((e) => STEP_MS[e.type] ?? 0)));
+  }
+
+  /** Shows a popup, waiting for it unless the director is hurrying. */
+  private async popup(run: ShowRun, cards: FlashCard[]) {
+    const shown = showFlash(cards);
+    if (!run.hurry) await run.step(() => shown, 9000);
+  }
+
+  /**
+   * A step's popup: the cards whose effects went off, then every card that
+   * left the field or the hand for the graveyard (or was banished), whatever
+   * the reason. A spell already shown going off is not shown again for being
+   * used up, and the cards our own fusions from the hand used up or knocked
+   * out are left out (we know). In a step with a fusion chain, the cards it
+   * merged come back as `merged`, to be shown once its card has landed.
+   */
+  private popupCards(step: GameEvent[], events: GameEvent[], chain: boolean): { cards: FlashCard[]; merged: FlashCard[]; } {
     const known = (e: GameEvent) => e.num != null && e.num >= 0;
-    const activated: FlashCard[] = events.filter((e) => ACTIVATIONS.has(e.type) && known(e))
+    const cards: FlashCard[] = step.filter((e) => ACTIVATIONS.has(e.type) && known(e))
       .map((e) => ({ num: e.num!, seat: e.seat, who: this.seatName(e.seat) }));
-    const unshown = [...activated];
-    const gone: FlashCard[] = [];
+    const unshown = [...cards];
+    const merged: FlashCard[] = [];
     // Cards we played from our hand merging: we chose them, so we know where
     // they went. Merges made by moving a card on the board are still shown,
     // and the others at the table always get the popup.
     const me = useGameStore.getState().seat;
     const fromMyHand = events.some((e) => e.type === 'fusionChain' && e.seat === me);
-    const ownMerge = (e: GameEvent) => fromMyHand && e.seat === me
-      && (e.text === 'replaced' || e.text === 'fusion' || e.text === 'used');
-    for (const e of events) {
+    const ownMerge = (e: GameEvent) => fromMyHand && e.seat === me && MERGED.has(e.text ?? '');
+    for (const e of step) {
       if (e.type !== 'destroyed' || !known(e) || NOT_TO_GRAVEYARD.has(e.text ?? '') || ownMerge(e)) continue;
       if (e.text === 'used') {
         const i = unshown.findIndex((c) => c.num === e.num && c.seat === e.seat);
         if (i >= 0) { unshown.splice(i, 1); continue; }
       }
-      gone.push({ num: e.num!, seat: e.seat, who: this.seatName(e.seat), destroyed: true, label: goneLabel(e.text ?? '') });
+      const card = { num: e.num!, seat: e.seat, who: this.seatName(e.seat), destroyed: true, label: goneLabel(e.text ?? '') };
+      (chain && MERGED.has(e.text ?? '') ? merged : cards).push(card);
     }
-    const cards = [...activated, ...gone];
-    if (!cards.length) return;
-    // Raigeki's lightning and Dark Hole's vortex hold the popup until they have played (see holdFlash).
-    if (!afterFusion || !useFusionStore.getState().queue.length) { showFlash(cards); return; }
-    const stop = useFusionStore.subscribe((s) => {
-      if (s.queue.length) return;
-      stop();
-      showFlash(cards);
-    });
-  }
-
-  /**
-   * Queues the fusion animation for each chain of cards played together, and
-   * returns the seats whose chain is hidden from us (we see mystery cards).
-   */
-  private queueFusions(seq: number, events: GameEvent[]): Map<number, boolean> {
-    const chained = new Map<number, boolean>();
-    events.forEach((event, i) => {
-      if (event.type !== 'fusionChain' || !event.steps?.length) return;
-      const hidden = event.steps.some((step) => step.base < 0 || step.add < 0);
-      chained.set(event.seat, hidden);
-      const summon = events.slice(i + 1).find((e) => e.type === 'summon' && e.seat === event.seat);
-      const store = useGameStore.getState();
-      const perspective = store.seat >= 0 ? store.seat : store.watch;
-      useFusionStore.getState().push({
-        key: `${seq}:${i}`,
-        seat: event.seat,
-        steps: event.steps,
-        resultId: summon?.cardId ?? -1,
-        mine: event.seat === perspective,
-      });
-    });
-    return chained;
+    return { cards, merged };
   }
 
   /** Turns an event into a log line and a sound. chained: seats that played a fusion chain, true when hidden from us. */
@@ -540,7 +631,7 @@ class Session {
         if (event.text === 'hands') {
           for (const hand of hands) store.pushLog(`${this.seatName(hand.seat)}'s hand: ${hand.cards.map((num) => cardName(num)).join(', ') || 'empty'}.`, 'info');
         } else {
-          store.pushLog('The class and type of every enemy card show this turn.', 'info');
+          store.pushLog('The type of every enemy card on the field shows for 5 seconds.', 'info');
         }
         break;
       }
@@ -586,7 +677,32 @@ const ACTIVATIONS = new Set(['spell', 'trap', 'ability', 'flipBoost', 'blast']);
 const NOT_TO_GRAVEYARD = new Set(['returned', 'absorbed']);
 /** Reasons that mean a card was destroyed (by battle, an effect, being trampled or eaten); the rest just went to the graveyard. */
 const DESTROYING = new Set(['battle', 'spell', 'trap', 'ability', 'blast', 'crushed', 'negated', 'trampled', 'eaten', 'shield', 'overflow']);
-const goneLabel = (reason: string) => (reason === 'banished' ? 'BANISHED' : DESTROYING.has(reason) ? 'DESTROYED' : 'TO GRAVEYARD');
+/** Reasons a card was given up to make another: a fusion's materials, a ritual's tributes. */
+const SACRIFICED = new Set(['fusion', 'sacrificed']);
+const goneLabel = (reason: string) => (reason === 'banished' ? 'BANISHED' : reason === 'crushed' ? 'CRUSHED BY TERRAIN'
+  : SACRIFICED.has(reason) ? 'SACRIFICE' : DESTROYING.has(reason) ? 'DESTROYED' : 'TO GRAVEYARD');
+
+/** The seats that played a fusion chain in these events: true when it is hidden from us (we see mystery cards). */
+function chainsOf(events: GameEvent[]): Map<number, boolean> {
+  const chained = new Map<number, boolean>();
+  for (const e of events) {
+    if (e.type === 'fusionChain' && e.steps?.length) chained.set(e.seat, e.steps.some((step) => step.base < 0 || step.add < 0));
+  }
+  return chained;
+}
+
+/** Resolves once the fusion chain with this key has played (see FusionSequence). */
+function untilFused(key: string): Promise<void> {
+  const playing = (queue: { key: string; }[]) => queue.some((c) => c.key === key);
+  if (!playing(useFusionStore.getState().queue)) return Promise.resolve();
+  return new Promise((resolve) => {
+    const stop = useFusionStore.subscribe((s) => {
+      if (playing(s.queue)) return;
+      stop();
+      resolve();
+    });
+  });
+}
 
 export const session = new Session();
 

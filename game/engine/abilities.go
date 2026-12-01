@@ -80,6 +80,7 @@ var AbilityOps = map[string][]string{
 	"zeroStars":      {"destroyed"},
 	"weakenCross":    {"destroyed"},
 	"reviveSelf":     {"destroyed"},
+	"unfuse":         {"destroyed"},
 	"rally":          {"destroyed"},
 	"massRevive":     {"destroyed"},
 	"battleCost":     {"battle"},
@@ -704,6 +705,8 @@ func (g *Game) doAbility(c *Card, e *Effect, foe *Card) {
 			s.Stars = 0
 		}
 		g.announce(c, 0)
+	case "unfuse":
+		g.unfuse(c, owner.Index, e.FaceDown)
 	case "reviveSelf":
 		num := c.Def.Num
 		if e.Summon != nil {
@@ -892,6 +895,31 @@ func (g *Game) takeFromGraveyard(seat, num int) bool {
 		}
 	}
 	return false
+}
+
+// unfuse brings back the monsters a fusion monster was fused from, from the
+// graveyards they went to, into the seat's summoning area: only those still
+// there, as many as fit. A fusion monster that was not fused in this duel has
+// no materials and brings back nothing.
+func (g *Game) unfuse(c *Card, seat int, faceDown bool) {
+	for _, m := range c.Materials {
+		def := g.Cat.Card(m.Num)
+		if def == nil || !def.IsMonster() || g.monstersFull(seat) {
+			continue
+		}
+		tiles := g.freeSummonTiles(seat, c.Pos)
+		if len(tiles) == 0 || !g.takeFromGraveyard(m.Home, m.Num) {
+			continue
+		}
+		r := g.newCard(m.Num, seat)
+		r.Home = m.Home
+		r.FaceDown = faceDown
+		at := tiles[g.rng.Intn(len(tiles))]
+		g.place(r, at)
+		g.Seats[seat].Stats.Revives++
+		g.emit(Event{Type: "summon", Seat: seat, CardID: r.ID, Num: publicNum(r), X: at.X, Y: at.Y, Text: "revived"})
+		g.enterTile(r)
+	}
 }
 
 // freeSummonTiles are the empty squares around a seat's leader, except one.

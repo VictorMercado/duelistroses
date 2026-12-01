@@ -118,13 +118,23 @@ func TestArenaDisplay(t *testing.T) {
 	}
 
 	// The display turns the board; a player cannot.
-	on(room, func() { room.orient(alice, 1, true) })
+	on(room, func() { room.orient(alice, 1, true, true) })
 	if room.info.DisplayTurn != 0 || room.info.SeatControls {
 		t.Fatal("a player turned the display's board")
 	}
-	on(room, func() { room.orient(screen, -1, true) })
-	if room.info.DisplayTurn != 3 || !room.info.SeatControls {
-		t.Fatalf("display turn %d, seat controls %v", room.info.DisplayTurn, room.info.SeatControls)
+	// A screen standing up: every d-pad follows the screen, whatever it asks.
+	on(room, func() { room.orient(screen, 0, true, false) })
+	if room.info.SeatControls || room.info.PadUp[0] != "N" || room.info.PadUp[1] != "N" {
+		t.Fatalf("standing display: seat controls %v, pad up %v", room.info.SeatControls, room.info.PadUp)
+	}
+	on(room, func() { room.orient(screen, -1, false, false) })
+	if room.info.DisplayTurn != 3 || room.info.PadUp[1] != "W" {
+		t.Fatalf("display turn %d, pad up %v", room.info.DisplayTurn, room.info.PadUp)
+	}
+	// Flat on a table: each player's up is away from their own edge.
+	on(room, func() { room.orient(screen, -1, true, true) })
+	if !room.info.SeatControls || room.info.PadUp[0] != "N" || room.info.PadUp[1] != "S" {
+		t.Fatalf("flat display: seat controls %v, pad up %v", room.info.SeatControls, room.info.PadUp)
 	}
 
 	// When the display goes, the room says so: phones become boards again.

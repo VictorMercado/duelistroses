@@ -86,7 +86,7 @@ export default function CardScoutPanel({ token, active, onNotice }: { token: str
         {state && !state.available && <p className="text-xs text-rose-300">No Anthropic credentials on this server: the scout cannot run.</p>}
         {state && (
           <p className="text-xs text-white/60">
-            Synchro monsters, oldest first · {state.model} · one card every {Math.round(state.intervalSeconds / 60)} min, up to {state.dailyLimit} a day ({state.today} today)
+            {state.queued > 0 && <>{state.queued} queued from the Card Library, then </>}Synchro monsters, oldest first · {state.model} · one card every {Math.round(state.intervalSeconds / 60)} min, up to {state.dailyLimit} a day ({state.today} today)
             {state.left >= 0 && <> · {state.left} left to scout</>} · spent {money(state.spentUsd)} · last scan {when(state.lastScan)}
           </p>
         )}

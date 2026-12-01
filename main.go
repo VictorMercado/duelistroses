@@ -173,6 +173,7 @@ func main() {
 		MaskModel:  os.Getenv("CARD_SCOUT_MASK_MODEL"),
 		// Card images administrators upload for Claude to read.
 		UploadDir: filepath.Join(dataDir, "scout-uploads"),
+		ImageDir:  filepath.Join(dataDir, "scout-images"),
 	})
 	go scout.Run(context.Background())
 	(&api.Server{Hub: hub, Auth: accounts, LLMAvailable: llm, LLMDefault: defaultModel, DefaultTurn: turnSeconds, Profiles: profiles, Replays: replays, Arena: game.NewArena(library, llm), CardLab: cardLab, DeckAI: deckai.New(library, database, llm, defaultModel), Scout: scout}).Register(mux)

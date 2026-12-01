@@ -82,7 +82,7 @@ type source struct {
 }
 
 func newSource(base string) *source {
-	return &source{base: base, client: &http.Client{Timeout: 60 * time.Second}, lists: map[string][]SourceCard{}, loaded: map[string]time.Time{}}
+	return &source{base: base, client: &http.Client{Timeout: 3 * time.Minute}, lists: map[string][]SourceCard{}, loaded: map[string]time.Time{}}
 }
 
 // cards lists every card of a summon kind, oldest release first.
@@ -96,7 +96,62 @@ func (s *source) cards(ctx context.Context, summon string) ([]SourceCard, error)
 	if !ok {
 		return nil, fmt.Errorf("unknown summon kind %q", summon)
 	}
-	q := url.Values{"type": {kind}, "misc": {"yes"}}
+	list, err := s.fetch(ctx, url.Values{"type": {kind}, "misc": {"yes"}})
+	if err != nil {
+		return nil, err
+	}
+	s.lists[summon], s.loaded[summon] = list, time.Now()
+	return list, nil
+}
+
+// allKey keeps the whole card database among the lists.
+const allKey = "*"
+
+// all lists every card in the card database (some 13,000), oldest release
+// first, for the card library.
+func (s *source) all(ctx context.Context) ([]SourceCard, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if list, ok := s.lists[allKey]; ok && time.Since(s.loaded[allKey]) < 24*time.Hour {
+		return list, nil
+	}
+	list, err := s.fetch(ctx, url.Values{"misc": {"yes"}})
+	if err != nil {
+		return nil, err
+	}
+	s.lists[allKey], s.loaded[allKey] = list, time.Now()
+	return list, nil
+}
+
+// find is one card of the card database, from whichever list holds it
+// already, else from the whole database.
+func (s *source) find(ctx context.Context, id int) (*SourceCard, error) {
+	s.mu.Lock()
+	for _, list := range s.lists {
+		for i := range list {
+			if list[i].ID == id {
+				c := list[i]
+				s.mu.Unlock()
+				return &c, nil
+			}
+		}
+	}
+	s.mu.Unlock()
+	list, err := s.all(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range list {
+		if list[i].ID == id {
+			c := list[i]
+			return &c, nil
+		}
+	}
+	return nil, fmt.Errorf("card %d is not in the card database", id)
+}
+
+// fetch reads the cards the query asks for, oldest release first.
+func (s *source) fetch(ctx context.Context, q url.Values) ([]SourceCard, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.base+"?"+q.Encode(), nil)
 	if err != nil {
 		return nil, err
@@ -121,7 +176,6 @@ func (s *source) cards(ctx context.Context, summon string) ([]SourceCard, error)
 		list = append(list, c.toSource())
 	}
 	sortOldestFirst(list)
-	s.lists[summon], s.loaded[summon] = list, time.Now()
 	return list, nil
 }
 

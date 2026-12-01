@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"duelistRoses/db"
 )
@@ -81,34 +82,74 @@ func count(q querier, query string, args ...any) (int, error) {
 
 // --- decks -----------------------------------------------------------------
 
-const deckColumns = `id, owner_id, owner_name, name, leader_num, cards, is_public, description, updated_at, made_by_id, made_by_name`
+const deckColumns = `id, owner_id, owner_name, name, leader_num, cards, is_public, description, updated_at, made_by_id, made_by_name, fusions`
 
 func scanDeck(row interface{ Scan(...any) error }) (Deck, error) {
 	var d Deck
 	var cards, updated string
-	if err := row.Scan(&d.ID, &d.OwnerID, &d.OwnerName, &d.Name, &d.LeaderNum, &cards, &d.IsPublic, &d.Description, &updated, &d.MadeByID, &d.MadeByName); err != nil {
+	var fusions sql.NullString
+	if err := row.Scan(&d.ID, &d.OwnerID, &d.OwnerName, &d.Name, &d.LeaderNum, &cards, &d.IsPublic, &d.Description, &updated, &d.MadeByID, &d.MadeByName, &fusions); err != nil {
 		return Deck{}, err
 	}
 	d.UpdatedAt = db.ParseTime(updated)
+	// NULL: saved before the fusion deck existed (see convertFusionDecks); Fusions stays nil.
+	if fusions.Valid {
+		if err := json.Unmarshal([]byte(fusions.String), &d.Fusions); err != nil {
+			return Deck{}, err
+		}
+		if d.Fusions == nil {
+			d.Fusions = []int{}
+		}
+	}
 	return d, json.Unmarshal([]byte(cards), &d.Cards)
 }
 
+// intList is a card list as stored: a JSON array, never null.
+func intList(list []int) (string, error) {
+	if list == nil {
+		return "[]", nil
+	}
+	b, err := json.Marshal(list)
+	return string(b), err
+}
+
 func writeDeck(x execer, d Deck, insert bool) error {
-	cards, err := json.Marshal(d.Cards)
+	cards, err := intList(d.Cards)
 	if err != nil {
 		return err
 	}
-	if cards == nil || string(cards) == "null" {
-		cards = []byte("[]")
+	fusions, err := intList(d.Fusions)
+	if err != nil {
+		return err
 	}
 	if insert {
-		_, err = x.Exec(`INSERT INTO decks (`+deckColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			d.ID, d.OwnerID, d.OwnerName, d.Name, d.LeaderNum, string(cards), db.Bool(d.IsPublic), d.Description, db.Time(d.UpdatedAt), d.MadeByID, d.MadeByName)
+		_, err = x.Exec(`INSERT INTO decks (`+deckColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			d.ID, d.OwnerID, d.OwnerName, d.Name, d.LeaderNum, cards, db.Bool(d.IsPublic), d.Description, db.Time(d.UpdatedAt), d.MadeByID, d.MadeByName, fusions)
 	} else {
-		_, err = x.Exec(`UPDATE decks SET owner_name = ?, name = ?, leader_num = ?, cards = ?, is_public = ?, description = ?, updated_at = ? WHERE id = ?`,
-			d.OwnerName, d.Name, d.LeaderNum, string(cards), db.Bool(d.IsPublic), d.Description, db.Time(d.UpdatedAt), d.ID)
+		_, err = x.Exec(`UPDATE decks SET owner_name = ?, name = ?, leader_num = ?, cards = ?, is_public = ?, description = ?, updated_at = ?, fusions = ? WHERE id = ?`,
+			d.OwnerName, d.Name, d.LeaderNum, cards, db.Bool(d.IsPublic), d.Description, db.Time(d.UpdatedAt), fusions, d.ID)
 	}
 	return err
+}
+
+// convertFusionDecks moves the fusion monsters out of saved main decks into
+// their fusion decks (see Catalog.ConvertDeck): decks saved before the
+// fusion deck existed, or holding a card that has since become a fusion
+// monster. Decks that need nothing are left alone. It returns how many changed.
+func (s *store) convertFusionDecks(c *Catalog) (int, error) {
+	changed := 0
+	for _, d := range s.decks(`1 = 1`) {
+		cards, fusions := c.ConvertDeck(d.Cards, d.Fusions)
+		if d.Fusions != nil && slices.Equal(cards, d.Cards) && slices.Equal(fusions, d.Fusions) {
+			continue
+		}
+		d.Cards, d.Fusions = cards, fusions
+		if err := writeDeck(s.db, d, false); err != nil {
+			return changed, err
+		}
+		changed++
+	}
+	return changed, nil
 }
 
 func (s *store) decks(where string, args ...any) []Deck {

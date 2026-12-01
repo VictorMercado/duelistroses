@@ -6,10 +6,10 @@ import {
 } from "three";
 import YugiohCard from "./YugiohCard";
 import { previewRenderCard } from "@/game/catalog";
-import { MYSTERY_CARD, useCardTexture } from "@/game/cardTextures";
+import { MYSTERY_CARD, useColorTexture } from "@/game/cardTextures";
 import { ASSET_URL } from "@/const";
 import { useGameStore } from "@/stores/gameStore";
-import { useFusionStore } from "@/stores/fusionStore";
+import { holdFlash } from "@/stores/activationStore";
 import { useUIStore } from "@/stores/uiStore";
 
 // The card's face, in board units (see YugiohCard).
@@ -153,8 +153,8 @@ function Pixels({ textureUrl, fallbackUrl, templateUrl, mystery, cols, rows, see
   textureUrl: string; fallbackUrl?: string; templateUrl: string; mystery: boolean; cols: number; rows: number; seed: number;
   material: (m: ShaderMaterial | null) => void;
 }) {
-  const art = useCardTexture(textureUrl, fallbackUrl ?? MYSTERY_CARD);
-  const template = useCardTexture(mystery ? MYSTERY_CARD : templateUrl, ASSET_URL + "/textures/normalTemplate.png");
+  const art = useColorTexture(textureUrl, fallbackUrl ?? MYSTERY_CARD);
+  const template = useColorTexture(mystery ? MYSTERY_CARD : templateUrl, ASSET_URL + "/textures/normalTemplate.png");
   const geometry = useMemo(() => pixelGeometry(cols, rows, seed), [cols, rows, seed]);
   const shader = useMemo(() => new ShaderMaterial({
     vertexShader: VERTEX,
@@ -185,7 +185,7 @@ function Pixels({ textureUrl, fallbackUrl, templateUrl, mystery, cols, rows, see
 interface Overflow { key: string; num?: number; x: number; y: number; seat: number; from?: { x: number; y: number; }; }
 
 /** One card with no room on the field: it spins, tears, and comes apart pixel by pixel. */
-function OverflowEffect({ overflow, facing, isEnemy, onDone }: { overflow: Overflow; facing: number; isEnemy: boolean; onDone: () => void; }) {
+function OverflowEffect({ overflow, facing, isEnemy, onTorn, onDone }: { overflow: Overflow; facing: number; isEnemy: boolean; onTorn: () => void; onDone: () => void; }) {
   const lowPower = useUIStore((s) => s.lowPower);
   const spin = useRef<Group>(null);
   const cardGroup = useRef<Group>(null);
@@ -194,6 +194,7 @@ function OverflowEffect({ overflow, facing, isEnemy, onDone }: { overflow: Overf
   const pixels = useRef<ShaderMaterial | null>(null);
   const t = useRef(0);
   const done = useRef(false);
+  const wasTorn = useRef(false);
 
   const card = useMemo(() => {
     const preview = previewRenderCard(overflow.num ?? -1);
@@ -231,6 +232,7 @@ function OverflowEffect({ overflow, facing, isEnemy, onDone }: { overflow: Overf
     }
 
     const torn = time >= SPIN_END;
+    if (torn && !wasTorn.current) { wasTorn.current = true; onTorn(); }
     if (cardGroup.current) cardGroup.current.visible = !torn;
     if (pixelGroup.current) pixelGroup.current.visible = torn;
     if (pixels.current) pixels.current.uniforms.uTime.value = time - SPIN_END;
@@ -282,40 +284,38 @@ function OverflowEffect({ overflow, facing, isEnemy, onDone }: { overflow: Overf
  * A card played with no room for it on the field (5 monsters, or 5 spells
  * and traps) lands and is destroyed at once; a strong monster that walks (or
  * is summoned) onto crush terrain is crushed. The server has already taken it
- * off the board, so this plays a stand-in tearing apart where it landed. It
- * waits for a fusion chain to finish playing back first.
+ * off the board, so this plays a stand-in tearing apart where it landed. Its
+ * step comes after the card was shown landing (see game/beats).
  */
 export default function CardOverflows({ facingFor, isEnemy }: { facingFor: (seat: number) => number; isEnemy: (seat: number) => boolean; }) {
   const [overflows, setOverflows] = useState<Overflow[]>([]);
+  // The popup waits for each card to tear (see holdFlash): taken as it starts, before the popup is queued.
+  const holds = useRef(new Map<string, () => void>());
 
   useEffect(() => {
-    // Overflows held back while a fusion chain plays, and the watch for its end.
-    let held: Overflow[] = [];
-    let stopWaiting: (() => void) | undefined;
-    const release = () => {
-      stopWaiting?.();
-      stopWaiting = undefined;
-      const ready = held;
-      held = [];
-      setOverflows((current) => [...current, ...ready]);
-    };
+    const live = holds.current;
     const stop = useGameStore.subscribe((state, previous) => {
       if (state.eventSeq === previous.eventSeq) return;
       const fresh = state.lastEvents
         .filter((e) => e.type === "destroyed" && (e.text === "overflow" || e.text === "crushed"))
         .map((e, i) => {
-          // A crushed monster that was standing elsewhere walked onto the crush terrain.
-          const was = e.text === "crushed" ? previous.view?.cards.find((c) => c.id === e.cardId) : undefined;
-          const from = was && (was.x !== e.x || was.y !== e.y) ? { x: was.x, y: was.y } : undefined;
+          // The card was shown standing before this step (see game/beats): it
+          // tears from there. A crushed monster that walked onto the crush
+          // terrain finishes its step from the square it left.
+          const was = e.text === "crushed" ? state.priorView?.cards.find((c) => c.id === e.cardId) : undefined;
+          const from = was && (was.x !== e.x || was.y !== e.y) ? { x: was.x, y: was.y } : { x: e.x, y: e.y };
           return { key: `${state.eventSeq}:${i}`, num: e.num, x: e.x, y: e.y, seat: e.seat, from };
         });
       if (!fresh.length) return;
-      held.push(...fresh);
-      if (!useFusionStore.getState().queue.length) { release(); return; }
-      stopWaiting ??= useFusionStore.subscribe((s) => { if (!s.queue.length) release(); });
+      for (const overflow of fresh) live.set(overflow.key, holdFlash());
+      setOverflows((current) => [...current, ...fresh]);
     });
-    return () => { stop(); stopWaiting?.(); };
+    return () => { stop(); live.forEach((release) => release()); live.clear(); };
   }, []);
+  const release = (key: string) => {
+    holds.current.get(key)?.();
+    holds.current.delete(key);
+  };
 
   return (
     <>
@@ -325,7 +325,11 @@ export default function CardOverflows({ facingFor, isEnemy }: { facingFor: (seat
           overflow={overflow}
           facing={facingFor(overflow.seat)}
           isEnemy={isEnemy(overflow.seat)}
-          onDone={() => setOverflows((current) => current.filter((o) => o.key !== overflow.key))}
+          onTorn={() => release(overflow.key)}
+          onDone={() => {
+            release(overflow.key);
+            setOverflows((current) => current.filter((o) => o.key !== overflow.key));
+          }}
         />
       ))}
     </>

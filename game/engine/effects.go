@@ -163,6 +163,7 @@ func (g *Game) canActivate(c *Card) error {
 // activate resolves a spell that was just flipped face up.
 func (g *Game) activate(c *Card) {
 	g.Seats[c.Owner].Stats.SpellsCast++
+	g.nextBeat()
 	g.emit(Event{Type: "spell", Seat: c.Owner, CardID: c.ID, Num: cardNum(c.Def.Num), X: c.Pos.X, Y: c.Pos.Y, Text: c.Def.Name})
 
 	// An enemy counter trap can cancel the spell before anything happens.
@@ -172,7 +173,10 @@ func (g *Game) activate(c *Card) {
 			continue
 		}
 		e := t.Def.Effect
+		// Shown with the spell it answers: the spell's show needs to know it was cancelled.
+		g.beatHold++
 		g.springTrap(t)
+		g.beatHold--
 		if e.Op == "trapShield" {
 			// White Hole: the spell goes ahead, but not against this side.
 			if g.shielded == nil {
@@ -786,6 +790,7 @@ func (g *Game) blast(c *Card) {
 func (g *Game) revealTrap(t *Card) {
 	t.FaceDown = false
 	g.Seats[t.Owner].Stats.TrapsSprung++
+	g.nextBeat()
 	g.emit(Event{Type: "trap", Seat: t.Owner, CardID: t.ID, Num: cardNum(t.Def.Num), X: t.Pos.X, Y: t.Pos.Y, Text: t.Def.Name})
 }
 
@@ -825,13 +830,13 @@ func (g *Game) trapReady(t *Card, trigger string, enemy int) bool {
 }
 
 // trapFires reports whether a face-down trap goes off for a monster that has
-// just moved.
-func trapFires(t, mover *Card, g *Game) bool {
+// just moved, or is about to attack, at the square at.
+func trapFires(t, mover *Card, at Pos, g *Game) bool {
 	e := t.Def.Effect
 	if e == nil || e.Trigger != "move" || !t.FaceDown || g.sameTeam(t.Owner, mover.Owner) {
 		return false
 	}
-	if e.Range != "full" && t.Pos.Ring(mover.Pos) > 1 {
+	if e.Range != "full" && t.Pos.Steps(at) > 1 {
 		return false
 	}
 	// White Magical Hat and friends slip past limited-range traps.
@@ -849,12 +854,26 @@ func trapFires(t, mover *Card, g *Game) bool {
 
 // springMoveTraps lets one enemy trap react to a monster that finished a step.
 func (g *Game) springMoveTraps(mover *Card) {
+	g.springZoneTraps(mover, mover.Pos)
+}
+
+// springZoneTraps lets one enemy trap react to a monster at the square at:
+// where it stepped, or what it is about to attack. An attack on a square in
+// a trap's zone springs the trap before the blow lands (Trap Hole catches a
+// monster attacking the card it guards). It reports whether a trap went off.
+func (g *Game) springZoneTraps(mover *Card, at Pos) bool {
 	for _, t := range g.boardCards() {
-		if t.Def.Kind == KindTrap && t.FaceDown && trapFires(t, mover, g) {
+		// Widespread Ruin blows up its own zone, so it waits for the
+		// attacker to be inside it rather than taking the defender instead.
+		if at != mover.Pos && t.Def.Effect != nil && t.Def.Effect.Op == "trapRuin" {
+			continue
+		}
+		if t.Def.Kind == KindTrap && t.FaceDown && trapFires(t, mover, at, g) {
 			g.fireMoveTrap(t, mover)
-			return
+			return true
 		}
 	}
+	return false
 }
 
 func (g *Game) fireMoveTrap(t, mover *Card) {
@@ -920,7 +939,7 @@ func isAttackTrap(c *Card) bool {
 // a trap (Shadow of Eyes, Gorgon's Eye).
 func (g *Game) springPositionTraps(c *Card) {
 	for _, t := range g.boardCards() {
-		if !g.trapReady(t, "defense", c.Owner) || (t.Def.Effect.Range != "full" && t.Pos.Ring(c.Pos) > 1) {
+		if !g.trapReady(t, "defense", c.Owner) || (t.Def.Effect.Range != "full" && t.Pos.Steps(c.Pos) > 1) {
 			continue
 		}
 		e := t.Def.Effect

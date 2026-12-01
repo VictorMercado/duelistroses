@@ -3,7 +3,7 @@ import { allCards, catalogCard } from '@/game/catalog';
 import { useInteraction } from '@/game/interaction';
 import { CROSS_STRIKES, VOIDS, session } from '@/net/session';
 import { useGameStore } from '@/stores/gameStore';
-import { useFusionStore } from '@/stores/fusionStore';
+import { director } from './director';
 import type { CardView, ChainStep, GameEvent, GameView } from '@/net/protocol';
 import type { CatalogCard } from '@/net/api';
 
@@ -57,6 +57,7 @@ const sampleEquip = () => pick((c) => c.effect?.op === 'equip', sampleSpell());
 const darkHole = () => pick((c) => VOIDS.has(c.effect?.op ?? ''));
 const raigeki = () => (catalogCard(700) ? 700 : pick((c) => CROSS_STRIKES.has(c.effect?.op ?? '')));
 
+const mirrorForce = () => pick((c) => c.effect?.op === 'trapMirrorForce', sampleTrap());
 const sampleRitual = () => pick((c) => c.kind === 'ritual', sampleSpell());
 const sampleRitualMonster = () => pick((c) => c.kind === 'monster' && c.frame === 'ritual', sampleMonster());
 
@@ -241,6 +242,27 @@ export const ANIMATIONS: AnimationPreview[] = [
     }],
   },
   {
+    id: 'mirrorforce', label: 'Mirror Force: wind slash',
+    note: 'The trap springs on an attack: its square flashes like a mirror, and a curved blade of wind flies at each of the attacker\'s face-up monsters in attack position, nearest first, cutting a cross through it before it breaks apart. Then the destroyed cards are heard and shown. With no such enemy monsters, three stand-ins take the blades.',
+    beats: (ctx) => {
+      const { view, cursor, me, foe } = ctx;
+      const trap = mirrorForce();
+      const hit = view.cards.filter((c) => c.owner === foe && !c.faceDown && !c.defense && c.num >= 0 && isMonster(c.num));
+      const events: GameEvent[] = [named(ev({ type: 'trap', seat: me, cardId: nextId(), num: trap, ...cursor }))];
+      if (hit.length) {
+        for (const c of hit) events.push(ev({ type: 'destroyed', seat: c.owner, cardId: c.id, num: c.num, x: c.x, y: c.y, text: 'trap' }));
+      } else {
+        let num = sampleMonster();
+        emptyNear(view, cursor, 6).filter((_, i) => i % 2 === 1).slice(0, 3).forEach((p) => {
+          events.push(ev({ type: 'destroyed', seat: foe, cardId: nextId(), num, ...p, text: 'trap' }));
+          num = otherMonster(num);
+        });
+      }
+      events.push(ev({ type: 'destroyed', seat: me, cardId: events[0].cardId, num: trap, ...cursor, text: 'used' }));
+      return [{ view: without(view, ctx.target?.id, ...hit.map((c) => c.id)), events, wait: 3500 }];
+    },
+  },
+  {
     id: 'summon', label: 'Played from the hand',
     note: 'The card shows where the hand is, then flies to its square and turns onto its back.',
     beats: (ctx) => {
@@ -282,6 +304,34 @@ export const ANIMATIONS: AnimationPreview[] = [
     beats: (ctx) => {
       const a = monsterNum(ctx);
       return chain(ctx, [{ base: a, add: otherMonster(a), result: sampleFusion(), kind: 'fuse', board: true }]);
+    },
+  },
+  {
+    id: 'fusionCrushed', label: 'Opponent fuses onto crush terrain',
+    note: 'The whole chain in order, as an opponent sees it: "FUSION" is announced, mystery cards merge with the card on the square, the fusion lands, the materials go to the graveyard, then crush terrain destroys it. Uses the card under the cursor as the one on the field, if there is one.',
+    beats: (ctx) => {
+      const base = ctx.target && ctx.target.num >= 0 && isMonster(ctx.target.num) ? ctx.target : fakeCard(sampleMonster(), ctx.foe, ctx.cursor);
+      const add = otherMonster(base.num);
+      const fused = sampleFusion();
+      const resultId = nextId();
+      const at = { x: base.x, y: base.y };
+      const before = withCard(ctx.view, base);
+      // Numbered steps, as the server sends them (see game/beats).
+      return [
+        { view: before, wait: 80 },
+        {
+          view: without(before, base.id),
+          events: [
+            ev({ type: 'destroyed', seat: ctx.foe, cardId: base.id, num: base.num, ...at, text: 'fusion', beat: 1 }),
+            ev({ type: 'destroyed', seat: ctx.foe, cardId: nextId(), num: add, ...at, text: 'fusion', beat: 1 }),
+            ev({ type: 'fusion', seat: ctx.foe, cardId: resultId, num: fused, ...at, beat: 1 }),
+            ev({ type: 'fusionChain', seat: ctx.foe, ...at, steps: [{ base: base.faceDown ? -1 : base.num, add: -1, result: -1, kind: 'fuse', board: true }], beat: 1 }),
+            ev({ type: 'summon', seat: ctx.foe, cardId: resultId, num: fused, ...at, beat: 2 }),
+            ev({ type: 'destroyed', seat: ctx.foe, cardId: resultId, num: fused, ...at, text: 'crushed', beat: 3 }),
+          ],
+          wait: 400,
+        },
+      ];
     },
   },
   {
@@ -425,8 +475,8 @@ async function play(preview: AnimationPreview) {
     session.playback(seq++, beat.view ?? ctx.view, beat.events ?? []);
     await sleep(beat.wait);
   }
-  // A fusion plays as long as it takes: let it finish first.
-  while (useFusionStore.getState().queue.length && mine === run) await sleep(100);
+  // A show (a fusion chain, its card landing...) plays as long as it takes: let it finish first.
+  while (director.busy && mine === run) await sleep(100);
   if (mine !== run) return;
   restore();
   usePreviewStore.setState({ playing: '' });

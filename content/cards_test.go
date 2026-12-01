@@ -153,7 +153,7 @@ func TestFusionFrame(t *testing.T) {
 		35:  "effect", // Mystical Elf: a recipe result, but an ordinary monster
 		294: "normal", // Summoned Skull: likewise
 		24:  "fusion", // Thousand Dragon: a recipe result and a fusion monster
-		2:   "fusion", // Blue-Eyes Ultimate Dragon: a fusion monster no recipe makes
+		2:   "ritual", // Blue-Eyes Ultimate Dragon: summoned by the Ultimate Dragon ritual
 		907: "effect", // Buster Blader
 		908: "fusion", // Dark Paladin: a fusion monster with an effect
 	} {

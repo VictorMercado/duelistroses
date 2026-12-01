@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { loadReplay, type ReplayDoc, type ReplayFrame } from './api';
 import { session } from './session';
 import { cardName, ensureCatalog } from '@/game/catalog';
-import { useFusionStore } from '@/stores/fusionStore';
+import { director } from '@/game/director';
 
 /** How long a step stays on screen while playing, at 1×. */
 const STEP_MS = 1200;
@@ -134,7 +134,7 @@ function schedule() {
   timer = setTimeout(() => {
     const { doc, index, playing } = useReplayStore.getState();
     if (!doc || !playing) return;
-    if (useFusionStore.getState().queue.length) { schedule(); return; } // let it finish
+    if (director.busy) { schedule(); return; } // let the last step's show finish
     if (index >= doc.frames.length - 1) { useReplayStore.setState({ playing: false }); return; }
     seek(index + 1);
     schedule();

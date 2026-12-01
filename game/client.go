@@ -44,6 +44,9 @@ type SandboxInfo struct {
 	Follow bool `json:"follow"`
 	// Unlimited makes cards free to play and lifts the field limits.
 	Unlimited bool `json:"unlimited"`
+	// Hidden shows only what the seat being played may see, as a player
+	// would: the other side's face-down cards and hand stay hidden.
+	Hidden bool `json:"hidden"`
 }
 
 // Outgoing is every message the server sends; T says which fields are set.
@@ -121,6 +124,10 @@ type incoming struct {
 	Seat int    `json:"seat"`
 	Kind string `json:"kind"`
 	Mode string `json:"mode"`
+	// The deck a player switches to ("deck": a deck id, empty for a random starter).
+	DeckID string `json:"deckId"`
+	// Whom the host's moderation is for ("perm": a user id; Op and On say what).
+	User string `json:"user"`
 	// Cursor position.
 	X int `json:"x"`
 	Y int `json:"y"`
@@ -133,7 +140,8 @@ type incoming struct {
 	Field bool   `json:"field"`
 	Up    bool   `json:"up"` // put on the field face up
 	Deck  []int  `json:"deck"`
-	Map   string `json:"map"` // a map id, or empty for a freshly generated one ("map")
+	Map   string `json:"map"`  // a map id, or empty for a freshly generated one ("map")
+	Flat  bool   `json:"flat"` // the arena display lies flat on a table ("orient")
 	// A player's selection, for the arena display ("sel").
 	From    *engine.Pos  `json:"from"`
 	Targets []engine.Pos `json:"targets"`
@@ -250,6 +258,12 @@ func (c *Client) readPump() {
 			c.room.post(func() { c.room.setSeat(c, m.Seat, m.Kind) })
 		case "mode":
 			c.room.post(func() { c.room.setMode(c, m.Mode) })
+		case "perm":
+			c.room.post(func() { c.room.setPermission(c, m.User, m.Op, m.On) })
+		case "deck":
+			c.room.post(func() { c.room.setDeck(c, m.DeckID) })
+		case "map":
+			c.room.post(func() { c.room.setMap(c, m.Map) })
 		case "chat":
 			c.room.post(func() { c.room.chat(c, m.Text) })
 		case "mute":
@@ -257,7 +271,7 @@ func (c *Client) readPump() {
 		case "cursor":
 			c.room.post(func() { c.room.cursor(c, m.X, m.Y) })
 		case "orient":
-			c.room.post(func() { c.room.orient(c, m.Num, m.On) })
+			c.room.post(func() { c.room.orient(c, m.Num, m.On, m.Flat) })
 		case "display":
 			c.room.post(func() { c.room.becomeDisplay(c) })
 		case "sel":

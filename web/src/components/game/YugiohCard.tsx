@@ -80,9 +80,8 @@ interface Intro { t: number; from: Vector3; fromQ: Quaternion; to: Vector3; toQ:
 
 const FONT_URL = ASSET_URL + "/fonts/UtopiaStd-Subh.otf";
 
-// The badge on a card's corner: its colour is its owner's seat, its emblem a
-// sword for a monster in attack, a shield in defense, a star for a spell or
-// trap. It sits on the card's top-right corner as its owner sees it (whatever
+// The badge on a card's corner: its colour is its owner's seat, its emblem
+// the same arrow on every card, pointing the way its owner faces. It sits on the card's top-right corner as its owner sees it (whatever
 // way the card is turned), so every player's badge is in the same place from
 // their own seat, and its emblem stands upright for the owner too.
 const BADGE_RADIUS = 0.07;
@@ -118,65 +117,28 @@ function badgeTexture(color: string, emblem: Emblem): CanvasTexture {
   return texture;
 }
 
-function sword(ctx: CanvasRenderingContext2D) {
-  // Point up, hilt down.
+/** An arrow pointing up: the way the card's owner faces. */
+function arrow(ctx: CanvasRenderingContext2D) {
   ctx.beginPath();
   ctx.moveTo(64, 20);
-  ctx.lineTo(73, 34);
-  ctx.lineTo(73, 76);
-  ctx.lineTo(55, 76);
-  ctx.lineTo(55, 34);
-  ctx.closePath();
-  ctx.stroke(); ctx.fill();
-  ctx.beginPath();
-  ctx.rect(42, 76, 44, 9); // crossguard
-  ctx.stroke(); ctx.fill();
-  ctx.beginPath();
-  ctx.rect(59, 85, 10, 16); // grip
-  ctx.stroke(); ctx.fill();
-  ctx.beginPath();
-  ctx.arc(64, 105, 6, 0, Math.PI * 2); // pommel
-  ctx.stroke(); ctx.fill();
-}
-
-function shield(ctx: CanvasRenderingContext2D, color: string) {
-  ctx.beginPath();
-  ctx.moveTo(64, 22);
-  ctx.quadraticCurveTo(82, 32, 98, 30);
-  ctx.quadraticCurveTo(100, 78, 64, 106);
-  ctx.quadraticCurveTo(28, 78, 30, 30);
-  ctx.quadraticCurveTo(46, 32, 64, 22);
-  ctx.closePath();
-  ctx.stroke(); ctx.fill();
-  // A band down the middle so it reads as a shield, not a blob.
-  ctx.fillStyle = color;
-  ctx.fillRect(60, 34, 8, 60);
-}
-
-function star(ctx: CanvasRenderingContext2D) {
-  ctx.beginPath();
-  for (let i = 0; i < 10; i++) {
-    const r = i % 2 === 0 ? 40 : 17;
-    const a = -Math.PI / 2 + (i * Math.PI) / 5;
-    const x = 64 + r * Math.cos(a), y = 66 + r * Math.sin(a);
-    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-  }
+  ctx.lineTo(98, 60);
+  ctx.lineTo(76, 60);
+  ctx.lineTo(76, 104);
+  ctx.lineTo(52, 104);
+  ctx.lineTo(52, 60);
+  ctx.lineTo(30, 60);
   ctx.closePath();
   ctx.stroke(); ctx.fill();
 }
-
-const EMBLEMS = { attack: sword, defense: shield, spell: star } satisfies Record<string, Emblem>;
-type BadgeKind = keyof typeof EMBLEMS;
 
 // Made on first use (the page has a document by then), then shared.
 let badgeGeometry: CircleGeometry | null = null;
 const badgeMaterials = new Map<string, MeshBasicMaterial>();
-function badgeMaterial(color: string, kind: BadgeKind): MeshBasicMaterial {
-  const key = `${color}|${kind}`;
-  let material = badgeMaterials.get(key);
+function badgeMaterial(color: string): MeshBasicMaterial {
+  let material = badgeMaterials.get(color);
   if (!material) {
-    material = new MeshBasicMaterial({ map: badgeTexture(color, EMBLEMS[kind]), transparent: true, toneMapped: false });
-    badgeMaterials.set(key, material);
+    material = new MeshBasicMaterial({ map: badgeTexture(color, arrow), transparent: true, toneMapped: false });
+    badgeMaterials.set(color, material);
   }
   return material;
 }
@@ -217,8 +179,22 @@ function starRow(level: number): BufferGeometry {
   return row;
 }
 
-// The enemy tint. Lit, like before, so it looks the same.
+// The enemy tint. Lit, like before, so it looks the same. Seen from both
+// sides (it turns over with a face-down card) and pushed back in depth so the
+// card's frame and faces always win over it.
 let enemyMaterial: MeshStandardMaterial | null = null;
+function enemyTint(): MeshStandardMaterial {
+  return (enemyMaterial ??= new MeshStandardMaterial({
+    transparent: true,
+    opacity: 0.6,
+    color: "#b45672",
+    side: DoubleSide,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: 2,
+    polygonOffsetUnits: 2,
+  }));
+}
 
 /**
  * The card back (a brown border, a darker panel and a black oval), painted
@@ -282,13 +258,14 @@ function YugiohCard({ card, isSelected = false, isEnemy = false, frameColor, own
   const badgeRef = useRef<Group>(null);
   const holoMeshRef = useRef<Mesh>(null);
   // Each falls back to something drawable if it cannot be loaded, so a card never goes missing (see game/cardTextures.ts).
-  const texture = useCardTexture(card.textureUrl, card.textureFallbackUrl ?? MYSTERY_CARD);
+  // Colour images, marked sRGB before they are drawn (a plain card's art came out pale otherwise).
+  const texture = useColorTexture(card.textureUrl, card.textureFallbackUrl ?? MYSTERY_CARD);
   const shineTexture = useCardTexture(ASSET_URL + "/textures/shine_mask_2.png", BLANK_MASK);
   const maskTexture = useCardTexture(card.maskUrl || BLANK_MASK);
   const attributeTexture = useIconTexture(card.attribute?.attributeUrl || BLANK_MASK);
   const cardTemplate = useColorTexture(card.templateUrl, ASSET_URL + "/textures/normalTemplate.png");
   const levelStarTexture = useIconTexture(ASSET_URL + "/textures/levelStar.png");
-  const mysteryCardTexture = useCardTexture(MYSTERY_CARD);
+  const mysteryCardTexture = useColorTexture(MYSTERY_CARD);
 
   const defaultCardRotation = isPreview ? 0 : facing;
 
@@ -301,7 +278,6 @@ function YugiohCard({ card, isSelected = false, isEnemy = false, frameColor, own
 
   const BASE_CARD_Z = 0.001;
   const MID_CARD_Z = 0.002;
-  const OPP_CARD_Z = -0.001;
 
   // The shimmer redraws the canvas on a shared, capped clock (see game/shimmer.ts).
   useEffect(() => (shimmering ? holdShimmer(invalidate) : undefined), [shimmering, invalidate]);
@@ -432,26 +408,26 @@ function YugiohCard({ card, isSelected = false, isEnemy = false, frameColor, own
       if (e.delta > 10) return;
       onSelect?.(card.id);
     }}>
-      {isEnemyCard && !isPreview && (
-        <mesh position={[0, 0, OPP_CARD_Z]} geometry={ENEMY_GEOMETRY}
-          material={(enemyMaterial ??= new MeshStandardMaterial({ transparent: true, opacity: 0.6, color: "#b45672" }))} />
-      )}
-
-      {/* Whose card it is (colour) and how it stands (emblem), on the owner's top-right corner.
-          A card hidden from us may be a monster, and its position is public, so it
-          shows a sword or shield like one. */}
+      {/* Whose card it is (colour) and which way its owner faces (the arrow), on the owner's top-right corner. */}
       {!isPreview && (
         <group ref={badgeRef}>
           <mesh
             position={BADGE_OFFSET}
             geometry={(badgeGeometry ??= new CircleGeometry(BADGE_RADIUS, 32))}
-            material={badgeMaterial(ownerColor ?? "#8a8f98", card.attack === -1 && !isAnonymous ? "spell" : card.isDefenseMode ? "defense" : "attack")}
+            material={badgeMaterial(ownerColor ?? "#8a8f98")}
             raycast={noRaycast}
           />
         </group>
       )}
 
       <group ref={innerGroup}>
+        {/* The enemy tint: in the inner group, level with the card, so the card
+            never cuts through it as it flips. Pushed back in depth and not
+            writing depth, so it can't flicker against the frame or the faces
+            at the same depth, and it doesn't block the glow behind it. */}
+        {isEnemyCard && !isPreview && (
+          <mesh position={[0, 0, 0]} geometry={ENEMY_GEOMETRY} renderOrder={-1} material={enemyTint()} />
+        )}
         {/* A thin frame (see frameColor), between the front and back faces so it
             turns and flips with the card. The back is taller than the front. */}
         {frameColor && !isPreview && (

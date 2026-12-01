@@ -92,15 +92,17 @@ export class Music {
   private ctx: Ctx | null = null;
   private gain: GainNode | null = null;
   private sources: AudioBufferSourceNode[] = [];
-  /** Decoded clips, by URL: only the playing track's are kept. */
+  /** Decoded clips, by URL: only the playing (or next) track's are kept. */
   private buffers = new Map<string, Promise<AudioBuffer>>();
+  /** Downloaded but not yet decoded clips, by URL (see prefetch): compressed, so cheap to hold. */
+  private raw = new Map<string, Promise<ArrayBuffer>>();
   /** Bumped by every play and stop, so a clip that finished decoding late is not started. */
   private run = 0;
   private volume = 0.7;
   private paused = false;
 
   /** Whether a track is loaded (playing or paused). */
-  get loaded() { return this.sources.length > 0 || this.ctx !== null; }
+  get loaded() { return this.sources.length > 0; }
 
   private context(): Ctx {
     if (!this.ctx) {
@@ -113,12 +115,21 @@ export class Music {
     return this.ctx;
   }
 
+  private fetch(url: string): Promise<ArrayBuffer> {
+    let data = this.raw.get(url);
+    if (!data) {
+      data = fetch(url).then((r) => { if (!r.ok) throw new Error(`${url}: ${r.status}`); return r.arrayBuffer(); });
+      data.catch(() => this.raw.delete(url));
+      this.raw.set(url, data);
+    }
+    return data;
+  }
+
   private load(ctx: Ctx, url: string): Promise<AudioBuffer> {
     let buffer = this.buffers.get(url);
     if (!buffer) {
-      buffer = fetch(url)
-        .then((r) => { if (!r.ok) throw new Error(`${url}: ${r.status}`); return r.arrayBuffer(); })
-        .then((data) => ctx.decodeAudioData(data));
+      // Decoding takes the bytes over (detaches them), so the download is let go.
+      buffer = this.fetch(url).then((data) => { this.raw.delete(url); return ctx.decodeAudioData(data); });
       buffer.catch(() => this.buffers.delete(url));
       this.buffers.set(url, buffer);
     }
@@ -148,15 +159,59 @@ export class Music {
    * playing; rejects when the browser will not play sound until the page is
    * touched (then call resume() from a tap or key).
    */
+  /** The track's clip URLs, with every other track's clips let go: they are large. */
+  private keepOnly(files: MusicFiles, base: string) {
+    const introUrl = files.intro ? `${base}/${files.intro}` : undefined;
+    const loopUrl = `${base}/${files.loop}`;
+    for (const map of [this.buffers, this.raw]) {
+      for (const url of map.keys()) if (url !== introUrl && url !== loopUrl) map.delete(url);
+    }
+    return { introUrl, loopUrl };
+  }
+
+  /**
+   * Downloads a track ahead of time, without decoding it: the compressed file
+   * is small to hold, and it saves the wait for the network when it plays.
+   */
+  prefetch(files: MusicFiles, base: string) {
+    const { introUrl, loopUrl } = this.keepOnly(files, base);
+    for (const url of [introUrl, loopUrl]) if (url && !this.buffers.has(url)) void this.fetch(url).catch(() => { });
+  }
+
+  /**
+   * Downloads and decodes a track ahead of time, so play() starts it at once.
+   * Decoded audio is large: for the track about to play (a duel about to start).
+   */
+  preload(files: MusicFiles, base: string) {
+    const { introUrl, loopUrl } = this.keepOnly(files, base);
+    let ctx: Ctx;
+    try { ctx = this.context(); } catch { return; }
+    for (const url of [introUrl, loopUrl]) if (url) void this.load(ctx, url).catch(() => { });
+    // Wake the audio device now too, so the first note is not held up by it waking.
+    void ctx.resume().catch(() => { });
+  }
+
+  /**
+   * Called from a tap or key press: lets this page play sound from now on.
+   * Browsers (Safari above all) only start audio inside such a gesture, and a
+   * duel starts on a message from the server, not on one. The device is put
+   * back to sleep straight away when nothing is playing.
+   */
+  unlock() {
+    let ctx: Ctx;
+    try { ctx = this.context(); } catch { return; }
+    if (ctx.state === 'running') return;
+    void ctx.resume().then(() => {
+      if (this.ctx === ctx && this.sources.length === 0) void ctx.suspend();
+    }).catch(() => { });
+  }
+
   async play(files: MusicFiles, base: string) {
     this.stopSources();
     const run = ++this.run;
     this.paused = false;
     const ctx = this.context();
-    const introUrl = files.intro ? `${base}/${files.intro}` : undefined;
-    const loopUrl = `${base}/${files.loop}`;
-    // Only this track's clips stay decoded: they are large.
-    for (const url of this.buffers.keys()) if (url !== introUrl && url !== loopUrl) this.buffers.delete(url);
+    const { introUrl, loopUrl } = this.keepOnly(files, base);
     // Both load at once; the intro starts as soon as it is ready, the loop when it ends.
     const loop = this.load(ctx, loopUrl);
     if (introUrl) {
@@ -194,8 +249,24 @@ export class Music {
     if (!ctx) return;
     this.paused = false;
     // Without a user gesture some browsers leave the promise pending: do not wait on it for ever.
-    await Promise.race([ctx.resume(), new Promise((done) => setTimeout(done, 300))]);
+    // Waking an audio device (Bluetooth headphones above all) can take a second or two, though.
+    await Promise.race([ctx.resume(), new Promise((done) => setTimeout(done, 2500))]);
     if (ctx.state !== 'running') throw new Error('Audio is blocked until the page is touched');
+  }
+
+  /** Resolves once the sound is let out (the device woke, or a tap unblocked it). */
+  whenRunning(): Promise<void> {
+    const ctx = this.ctx;
+    if (!ctx) return new Promise(() => { });
+    if (ctx.state === 'running') return Promise.resolve();
+    return new Promise((done) => {
+      const check = () => {
+        if (ctx.state !== 'running') return;
+        ctx.removeEventListener('statechange', check);
+        done();
+      };
+      ctx.addEventListener('statechange', check);
+    });
   }
 
   /** Holds the music where it is; resume() carries on from there. */
@@ -219,15 +290,16 @@ export class Music {
     this.sources = [];
   }
 
-  /** Stops and lets go of everything: the audio device sleeps, the decoded clips are freed. */
+  /**
+   * Stops and lets go of the clips: the audio device sleeps, the decoded clips
+   * are freed. The context itself is kept (suspended), as a tap unlocked it:
+   * a new one would have to wait for the next tap before it could play.
+   */
   stop() {
     this.run++;
     this.stopSources();
     this.buffers.clear();
     this.paused = false;
-    const ctx = this.ctx;
-    this.ctx = null;
-    this.gain = null;
-    void ctx?.close();
+    void this.ctx?.suspend().catch(() => { });
   }
 }

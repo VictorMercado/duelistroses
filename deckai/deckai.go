@@ -100,6 +100,9 @@ type Proposal struct {
 	DeckCost  int    `json:"deckCost"`
 	// Fusions is how many pairs of cards in the deck fuse.
 	Fusions int `json:"fusions"`
+	// FusionDeck is the fusion deck that goes with it: the fusion monsters
+	// the cards can make, strongest first (see content.MaxFusionDeck).
+	FusionDeck []int `json:"fusionDeck"`
 }
 
 // Reply is one answer in a conversation.
@@ -481,7 +484,7 @@ func runTool(catalog *content.Catalog, name string, raw []byte) (out string, isE
 		if name == "propose_deck" {
 			verb = "proposed"
 		}
-		if problem := content.CheckDeck(catalog, in.Name, *in.LeaderNum, in.Cards); problem != "" {
+		if problem := content.CheckDeck(catalog, in.Name, *in.LeaderNum, in.Cards, nil); problem != "" {
 			return "Refused: " + problem, true, fmt.Sprintf("%s %q: refused (%s)", verb, in.Name, problem), nil
 		}
 		var notes []string
@@ -508,6 +511,7 @@ func runTool(catalog *content.Catalog, name string, raw []byte) (out string, isE
 		return msg + "\nShown to the player.", false, fmt.Sprintf("proposed %q", in.Name), &Proposal{
 			Name: strings.TrimSpace(in.Name), LeaderNum: *in.LeaderNum, Cards: cards,
 			Summary: strings.TrimSpace(in.Summary), DeckCost: cost, Fusions: countFusions(catalog, in.Cards),
+			FusionDeck: catalog.FillFusions(cards, nil),
 		}
 	}
 	return "unknown tool " + name, true, "unknown tool " + name, nil
@@ -570,6 +574,9 @@ func describe(catalog *content.Catalog, d *engine.CardDef, full bool) string {
 		b.WriteString(d.Kind)
 	}
 	fmt.Fprintf(&b, " | cost %d", d.DeckCost)
+	if catalog.IsFusionCard(d.Num) {
+		b.WriteString(" | FUSION (fusion deck only)")
+	}
 	if d.Locked {
 		b.WriteString(" | LOCKED")
 	} else if !catalog.Working(d.Num) {
@@ -670,7 +677,7 @@ func (a *Assistant) reference(catalog *content.Catalog) string {
 	}
 	var b strings.Builder
 	b.WriteString(builderPrompt)
-	fmt.Fprintf(&b, "\n\nDECK RULES\n- Exactly %d cards, plus a deck leader (any monster) that does not take one of the %d slots.\n- At most %d copies of a card; at most 1 God card; LOCKED cards may not be used at all.\n- Deck cost is shown to players as a measure of power; there is no cap, but say what a deck costs.\n",
+	fmt.Fprintf(&b, "\n\nDECK RULES\n- Exactly %d cards, plus a deck leader (any monster) that does not take one of the %d slots.\n- No FUSION monster in the main deck: they go in the fusion deck, which is filled from the fusions the cards can make. Put their materials in the deck instead.\n- At most %d copies of a card; at most 1 God card; LOCKED cards may not be used at all.\n- Deck cost is shown to players as a measure of power; there is no cap, but say what a deck costs.\n",
 		content.DeckSize, content.DeckSize, content.MaxCopies)
 
 	b.WriteString("\nTERRAIN (monster type: strong on / weak on; strong means +500 ATK and DEF and moving 2 squares)\n")
@@ -717,7 +724,7 @@ func orNone(list []string) string {
 const builderPrompt = `You are the deck assistant in Duelist Roses' deck builder. You help players build decks, tune the one they have open, and explain card choices.
 
 THE GAME
-Duelist Roses is a tactical card duel on a square grid. Each duelist has a deck leader on the board and life points (LP); a duelist at 0 LP loses. Each turn you may play one card from your hand face down onto a square next to your leader. Monsters cost their level in summoning stars (you gain 3 a turn, up to 12); spells and traps are free. Monsters move one square a turn and battle by moving onto enemy monsters (higher ATK wins; the loser's owner loses the difference). A monster that reaches the enemy leader deals its full ATK as damage, which is how games are won. Spells activate when flipped face up; traps spring by themselves when an enemy comes near or attacks. Moving one of your monsters onto another of yours fuses them when a recipe exists, making a stronger monster from the fusion table (fusion results do not need to be in the deck). Power-up spells equip a monster they are moved onto. Terrain on the map makes each monster type stronger or weaker.
+Duelist Roses is a tactical card duel on a square grid. Each duelist has a deck leader on the board and life points (LP); a duelist at 0 LP loses. Each turn you may play one card from your hand face down onto a square next to your leader. Monsters cost their level in summoning stars (you gain 3 a turn, up to 12); spells and traps are free. Monsters move one square a turn and battle by moving onto enemy monsters (higher ATK wins; the loser's owner loses the difference). A monster that reaches the enemy leader deals its full ATK as damage, which is how games are won. Spells activate when flipped face up; traps spring by themselves when an enemy comes near or attacks. Moving one of your monsters onto another of yours fuses them when a recipe exists, making a stronger monster from the fusion table. Fusion monsters (flagged FUSION) never go in the 40 cards: they sit in a separate fusion deck, filled for the player from the fusions the 40 cards can make, so build the 40 from their materials. Power-up spells equip a monster they are moved onto. Terrain on the map makes each monster type stronger or weaker.
 
 WHAT MAKES A GOOD DECK
 - A curve of summoning costs: enough low-level monsters to play early, a few strong ones to finish.

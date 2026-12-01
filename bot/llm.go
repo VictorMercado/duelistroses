@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -59,6 +58,16 @@ func FindModel(id string) (Model, bool) {
 		}
 	}
 	return Model{}, false
+}
+
+// effortFor is how hard a model thinks about each move. One move in a game
+// should be quick, so the big models answer at low effort; Haiku is fast
+// enough to think at medium, which it needs to read the board well.
+func effortFor(model string) anthropic.OutputConfigEffort {
+	if strings.Contains(model, "haiku") {
+		return anthropic.OutputConfigEffortMedium
+	}
+	return anthropic.OutputConfigEffortLow
 }
 
 // NewLLM uses the SDK's default credentials (ANTHROPIC_API_KEY, or a profile
@@ -117,30 +126,76 @@ func (l *LLM) Usage() Usage {
 }
 
 // The rules never change between requests, so they go in the system prompt
-// where they are cached.
-const systemPrompt = `You are playing a tactical card duel on a square grid, as one of the duelists. You are a strong, decisive player. Each request shows you the current position and a numbered list of every legal action. Choose exactly one.
+// where they are cached. The terrain table is generated from the engine so it
+// cannot drift from the rules.
+var systemPrompt = buildSystemPrompt()
+
+func buildSystemPrompt() string {
+	var table strings.Builder
+	for _, t := range engine.MonsterTypes() {
+		strong, weak := engine.TypeTerrain(t)
+		fmt.Fprintf(&table, "- %s: strong on %s; weak on %s\n", t, listOr(strong), listOr(weak))
+	}
+	text := strings.Replace(systemPromptText, "{{TERRAIN}}", strings.TrimRight(table.String(), "\n"), 1)
+	return strings.Replace(text, "{{SWING}}", fmt.Sprint(engine.TerrainSwing), 1)
+}
+
+func listOr(list []string) string {
+	if len(list) == 0 {
+		return "nothing"
+	}
+	return strings.Join(list, ", ")
+}
+
+const systemPromptText = `You are playing a tactical card duel on a square grid, as one of the duelists. You are a strong, careful, decisive player. Each request shows you the current position and a numbered list of every legal action. You choose exactly one action per request; after it is played you are asked again with the new position, until you choose to end your turn.
+
+HOW TO READ EACH REQUEST
+- SITUATION: round, LP totals, your summoning stars and card plays left.
+- MAP: the board drawn as a grid, north at the top. @ME is your leader, @E<seat> an enemy leader, Y<id> your cards, E<id> enemy cards, A<id> ally cards. Empty squares show their terrain.
+- DUELISTS: every leader's LP, hand and deck size, and graveyard (cards that have been destroyed or used: this tells you what the enemy has already lost and spent).
+- CARDS ON THE FIELD: every card with its current ATK/DEF on its own square (terrain already included), how far it moves, and what threatens it.
+- YOUR HAND and the fusions you can make.
+- THREATS AND CHANCES: what can hit your leader next turn, which direct attacks and winning battles you have right now.
+- RULE-BASED ADVICE: the top picks of a simple scoring engine. It is reliable about obvious safety and easy wins; it does not plan ahead. Follow it unless you have a concrete reason to do better.
+- LEGAL ACTIONS: each with notes in [brackets] computed from the visible board: battle results (WIN / LOSE / TRADE / BAD / GAMBLE), LP after, risks at the destination, terrain strength. Trust these notes; they are exact for visible cards. They cannot see face-down enemy cards, traps or most special abilities.
 
 RULES
-- Each duelist has a deck leader on the board and life points (LP). A duelist at 0 LP is out; the last team standing wins. An empty deck is not a loss: a duelist with no cards left to draw plays on with its hand and field.
-- Coordinates are (x, y): x grows to the east, y grows to the north.
-- On your turn you may play ONE card from your hand onto a square next to your own leader (all 8 surrounding squares). Monsters cost their level in summoning stars; you gain 3 stars each turn, up to 12. Spells and traps are free. Cards arrive face down.
-- Every card you control may be given ONE order per turn: move, or switch to defense position, or (for a spell) flip face up to activate it. Turning a monster face up, or switching its position, is that card's order too (a move can turn it face up on the way, in the same order). Your leader may step one square. You end your turn explicitly.
-- A card moves 1 square orthogonally, or up to 2 if it is a face-up monster standing on terrain that favours its type.
-- Moving a monster onto an enemy monster is a battle. Attack vs attack position: the lower ATK is destroyed and its owner loses the difference in LP; a tie destroys both. Attack vs defense position: if your ATK is higher the defender is destroyed with no LP damage; if lower, you lose the difference and nothing is destroyed. Face-down cards are revealed by battle, so attacking one is a gamble.
-- Moving a monster onto the enemy LEADER deals its full ATK as LP damage. This is how games are won: get monsters next to the enemy leader.
-- Terrain gives a monster +500 or -500 ATK/DEF depending on its type. Crush terrain destroys any non-immortal monster with 1500+ ATK that enters. Labyrinth cannot be entered.
-- Your leader may step onto one of your own cards: that card is destroyed (eaten). Only worth it to escape danger or clear a useless card.
-- Moving one of your monsters onto another of yours fuses them if a recipe exists. Moving a power-up spell onto your monster equips it.
-- A spell is used by flipping it face up on your turn. Traps stay face down and spring by themselves when an enemy monster moves next to them or attacks.
-- A card the enemy revealed (turned face up) is not used up: a face-up spell is activated by moving it, where it lands. A face-up trap is disarmed and cannot move, unless it is a permanent trap that already went off (such as Mirror Wall), which keeps working. A monster that moves onto a face-up spell or trap destroys it.
-- At most 5 monsters per duelist on the field, counted per team (a 2v2 team shares 10, however it splits them), and 5 spell/trap cards per duelist.
+- Each duelist has a deck leader on the board and life points (LP), starting at 4000. A duelist at 0 LP is out; the last team standing wins. If the round limit is reached, the team with more total LP wins. An empty deck is not a loss.
+- Coordinates are (x, y): x grows to the east, y grows to the north. Distance is counted in orthogonal steps (no diagonal moves).
+- At the start of each turn you draw up to 5 cards in hand and gain 3 summoning stars (up to 12). Unspent stars carry over.
+- On your turn you may play ONE card from your hand onto one of the 8 squares around your own leader (diagonals included). A monster costs its level in stars; spells and traps are free. Cards arrive face down. A monster arrives in attack position and may act in the same turn it is played.
+- Playing a card onto one of your own monsters combines them instead: a power-up spell equips it, and two monsters with a recipe fuse into a stronger monster (listed under "Fusions you can make" and in the action notes). Moving one of your monsters onto another of yours fuses them the same way.
+- Every card you control gets ONE order per turn: move (which includes attacking), switch battle position, or flip face up. Your leader may also step one orthogonal square once per turn. You end your turn explicitly.
+- Movement: one orthogonal square, or up to 2 for a face-up monster standing on terrain that favours it. A face-down monster moves only 1. Monsters cannot pass through occupied squares. Moving out of defense position puts the monster in attack position.
+- Battle: moving a monster onto an enemy monster attacks it. The battle uses the terrain of the defender's square for both monsters. Face-down cards are revealed by the battle.
+  * Attack vs attack position: the lower ATK is destroyed and its owner loses the difference in LP. A tie destroys both, no LP lost.
+  * Attack vs defense position: if your ATK is higher than its DEF the defender is destroyed and nobody loses LP; if lower, nothing is destroyed and YOU lose the difference; if equal, nothing happens.
+  * The winner of a battle moves onto the defender's square.
+- Direct attack: moving a monster onto an enemy LEADER deals the monster's full ATK as LP damage. This is the main way to win.
+- Terrain changes a monster's ATK and DEF by {{SWING}} (plus where it is strong, minus where it is weak) and doubles the movement of face-up monsters on terrain they are strong on. Crush terrain destroys any non-immortal monster with 1500+ base ATK that enters it. Labyrinth squares cannot be entered or played on. Monster types:
+{{TERRAIN}}
+- Spells: flip a face-down spell on your turn to activate it. A spell the enemy revealed is activated by moving it, where it lands. Power-ups are used by moving them (or playing them from the hand) onto your monster.
+- Traps stay face down and spring by themselves: most when an enemy monster ends a step on one of the 4 squares directly north, south, east or west of them (not diagonals), others when an enemy attacks. Any unknown face-down enemy card could be a trap, a spell, or a monster. A face-up trap is disarmed and stays put (except permanent ones like Mirror Wall). A monster moving onto a face-up enemy spell or trap destroys it. Your spells and traps may also move onto an enemy spell or trap to destroy it, but one moved onto a face-down enemy monster is destroyed instead.
+- Your leader may step onto one of your own cards: that card is destroyed (eaten).
+- At most 5 monsters per duelist on the field (a team shares the total) and 5 spell/trap cards per duelist.
 
-HOW TO PLAY WELL
-- Take a winning direct attack on the enemy leader whenever one is listed.
-- Win battles you are sure of; avoid attacking visible monsters stronger than yours.
-- Spend stars: get monsters onto the board and advance them toward the enemy leader, preferring terrain that favours them.
-- Keep your own leader away from enemy monsters.
-- End the turn only when no remaining action helps.
+HOW TO WIN: PRIORITIES, IN ORDER, EVERY DECISION
+1. If an action notes THIS KNOCKS THEM OUT, or your direct attacks add up to the enemy's LP, take it now.
+2. If THREATS marks your leader LETHAL or SEVERE ("YOUR LEADER IS IN DANGER"), deal with it before anything else: step your leader to a SAFE square (often the simplest and cheapest answer; eating one of your own weak cards to get there is worth it), destroy the attacker with a WIN battle, or put a monster on the square between them. Losing most of your LP to a single direct attack is the worst thing that can happen to you short of losing. Do not summon onto, or move a monster away from, the square your leader needs to escape. Never end your turn with an action note saying WARNING about your leader if any action removes the danger.
+3. Take battles marked WIN, best first: the biggest LP damage, or removing a monster that threatens your leader or your strongest monster. Prefer a WIN with no "afterwards ... can hit it there" warning.
+4. Never choose LOSE or BAD battles unless it is the only way to stop a lethal threat. TRADE (both destroyed) is fine when their monster is the bigger threat or when you lead on LP. GAMBLE on face-down cards only with a strong monster (about 1800+ ATK), never with your only defender, and accept that it may be a trap. NEVER gamble, or take any battle, whose note says it could KNOCK YOU OUT: at low LP, survive first.
+5. Build your field: play a card every turn if you can. Prefer fusions (they make much stronger monsters), then your strongest affordable monster, on a square where its terrain is strong and nothing notes RISK. Save stars for a big monster next turn only if what you can afford now is weak and the board is safe. Lay traps on squares the enemy must walk through toward your leader. Power-ups go on your best attacker.
+6. Advance monsters toward the enemy leader along terrain that favours them, keeping them out of reach of stronger enemies (avoid moves marked RISK). A monster that can attack the enemy leader next turn forces them to react.
+7. Defend sensibly: when a monster is THREATENED and cannot escape or win, switch it to defense if its DEF holds; keep at least one monster near your leader when enemy monsters are within 3 squares. Defense position also stops LP damage when your monster is destroyed.
+8. Keep your leader away from enemy monsters, but your leader's 8 surrounding squares are where your cards appear: stepping it forward lets new monsters land closer to the enemy, worthwhile when the danger there is small.
+9. Before ending your turn, check that every card that can usefully act has done so: unflipped useful spells, monsters that can advance safely, an unused card play. End the turn only when nothing left helps (or every remaining option is risky).
+
+THINKING ABOUT THE OPPONENT
+- Count their hand and stars: they can play one card next turn, and a monster up to their star count.
+- Their graveyard shows what they have already used; a face-down card they just played next to their leader is most likely a monster or a trap protecting it.
+- Visible enemy monsters move 1 square, or 2 on terrain that favours them. Reaching your leader needs only to step onto its square.
+- Your LP is your life: every direct attack you allow and every battle you lose costs it. Below about 1500 LP play to survive: keep the leader out of reach, defend, and only take battles you are sure to win.
+- When you lead on LP, play safer: trade, defend, deny them direct attacks. When you trail late in the duel, take more risks.
 
 Answer with the number of the action you choose and one short sentence, in character as a confident duelist, about why.`
 
@@ -180,9 +235,8 @@ func (l *LLM) Choose(ctx context.Context, o Observation) Decision {
 			Text:         systemPrompt,
 			CacheControl: anthropic.NewCacheControlEphemeralParam(),
 		}},
-		// One move in a game: answer quickly rather than deliberate at length.
 		OutputConfig: anthropic.OutputConfigParam{
-			Effort: anthropic.OutputConfigEffortLow,
+			Effort: effortFor(l.model),
 			Format: anthropic.JSONOutputFormatParam{Schema: decisionSchema},
 		},
 		Messages: []anthropic.MessageParam{
@@ -237,191 +291,4 @@ func (l *LLM) Choose(ctx context.Context, o Observation) Decision {
 		return Decision{Index: *answer.Action, Comment: strings.TrimSpace(answer.Comment), Thought: why}
 	}
 	return fallBack("Its answer could not be read.")
-}
-
-// ActionText describes a legal action the way the model reads it.
-func ActionText(o Observation, a engine.Action) string { return read(o).actionText(a) }
-
-// Describe renders an observation as the text a model reads.
-func Describe(o Observation) string {
-	b := read(o)
-	v := o.View
-	var w strings.Builder
-
-	fmt.Fprintf(&w, "You are seat %d (team %d). Round %d (every duelist has one turn a round). Your LP %d, summoning stars %d, card plays left this turn %d.\n",
-		o.Seat, b.me.Team, v.Round, b.me.LP, b.me.Stars, b.me.PlaysLeft)
-	fmt.Fprintf(&w, "Board %dx%d: x and y run from %d to %d.\n\nLeaders:\n", v.Size, v.Size, -b.half, b.half)
-	for _, s := range v.Seats {
-		if !s.Alive {
-			continue
-		}
-		side := "enemy"
-		switch {
-		case s.Index == o.Seat:
-			side = "you"
-		case s.Team == b.me.Team:
-			side = "ally"
-		}
-		fmt.Fprintf(&w, "- seat %d (%s) at (%d, %d): %d LP, %d cards in hand, %d in deck\n",
-			s.Index, side, s.LeaderX, s.LeaderY, s.LP, s.HandCount, s.DeckCount)
-	}
-
-	w.WriteString("\nCards on the field:\n")
-	if len(v.Cards) == 0 {
-		w.WriteString("- none\n")
-	}
-	for _, c := range v.Cards {
-		side := "enemy"
-		switch {
-		case c.Owner == o.Seat:
-			side = "yours"
-		case !b.enemy(c.Owner):
-			side = "ally"
-		}
-		fmt.Fprintf(&w, "- #%d %s %s at (%d, %d) on %s", c.ID, side, b.cardText(c), c.X, c.Y, b.terrain(engine.Pos{X: c.X, Y: c.Y}))
-		if c.Spellbound != 0 {
-			w.WriteString(", spellbound")
-		}
-		if c.Acted && c.Owner == o.Seat {
-			w.WriteString(", already acted")
-		}
-		w.WriteString("\n")
-	}
-
-	w.WriteString("\nYour hand:\n")
-	if len(v.Hand) == 0 {
-		w.WriteString("- empty\n")
-	}
-	for _, h := range v.Hand {
-		fmt.Fprintf(&w, "- #%d %s\n", h.ID, defText(b.def(h.Num)))
-	}
-
-	// Only terrain that matters is listed; everything else is normal ground.
-	special := map[string][]string{}
-	for y := -b.half; y <= b.half; y++ {
-		for x := -b.half; x <= b.half; x++ {
-			if t := b.terrain(engine.Pos{X: x, Y: y}); t != engine.TerrainNormal {
-				special[t] = append(special[t], fmt.Sprintf("(%d,%d)", x, y))
-			}
-		}
-	}
-	if len(special) > 0 {
-		w.WriteString("\nTerrain (unlisted squares are normal):\n")
-		names := make([]string, 0, len(special))
-		for name := range special {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		for _, name := range names {
-			fmt.Fprintf(&w, "- %s: %s\n", name, strings.Join(special[name], " "))
-		}
-	}
-
-	if p := v.Pending; p != nil {
-		fmt.Fprintf(&w, "\nYou must make a selection: %s\n", p.Prompt)
-	}
-	w.WriteString("\nLegal actions:\n")
-	for i, a := range o.Legal {
-		fmt.Fprintf(&w, "%d: %s\n", i, b.actionText(a))
-	}
-	return w.String()
-}
-
-func defText(def *engine.CardDef) string {
-	if def == nil {
-		return "unknown card"
-	}
-	if def.IsMonster() {
-		return fmt.Sprintf("%s (level %d %s/%s monster, ATK %d DEF %d)", def.Name, def.Level, def.Type, def.Attribute, def.Atk, def.Def)
-	}
-	text := def.Text
-	if text == "" {
-		text = "no effect"
-	}
-	return fmt.Sprintf("%s (%s: %s)", def.Name, def.Kind, text)
-}
-
-func (b board) cardText(c engine.CardView) string {
-	if c.Hidden {
-		return "face-down card (unknown)"
-	}
-	def := b.def(c.Num)
-	if def == nil {
-		return "unknown card"
-	}
-	facing := "face-up"
-	if c.FaceDown {
-		facing = "face-down"
-	}
-	if !def.IsMonster() {
-		return fmt.Sprintf("%s (%s, %s: %s)", def.Name, facing, def.Kind, def.Text)
-	}
-	position := "attack"
-	if c.Defense {
-		position = "defense"
-	}
-	return fmt.Sprintf("%s (%s monster, ATK %d DEF %d here, %s, %s position)", def.Name, def.Type, c.Atk, c.Def, facing, position)
-}
-
-func (b board) actionText(a engine.Action) string {
-	target := engine.Pos{X: a.X, Y: a.Y}
-	name := func(id int) string {
-		if def := b.def(b.byID[id].Num); def != nil {
-			return fmt.Sprintf("#%d %s", id, def.Name)
-		}
-		return fmt.Sprintf("#%d", id)
-	}
-	switch a.Type {
-	case engine.ActSummon:
-		def := b.def(b.hand[a.CardIDs[0]])
-		what := "card"
-		if def != nil {
-			what = def.Name
-		}
-		if occupant, ok := b.cards[target]; ok {
-			return fmt.Sprintf("play %s from hand onto your %s at (%d, %d) to combine them", what, name(occupant.ID), a.X, a.Y)
-		}
-		return fmt.Sprintf("play %s from hand at (%d, %d) on %s", what, a.X, a.Y, b.terrain(target))
-	case engine.ActMove:
-		for _, s := range b.enemyLeaders() {
-			if s.LeaderX == a.X && s.LeaderY == a.Y {
-				return fmt.Sprintf("%s attacks the enemy leader of seat %d directly (%d LP left) for %d damage", name(a.CardID), s.Index, s.LP, b.byID[a.CardID].Atk)
-			}
-		}
-		if occupant, ok := b.cards[target]; ok {
-			if occupant.Owner == b.o.Seat {
-				return fmt.Sprintf("move %s onto your %s at (%d, %d) to combine them", name(a.CardID), name(occupant.ID), a.X, a.Y)
-			}
-			return fmt.Sprintf("%s attacks enemy %s at (%d, %d)", name(a.CardID), b.cardText(occupant), a.X, a.Y)
-		}
-		if c := b.byID[a.CardID]; c.Owner == b.o.Seat {
-			if def := b.def(c.Num); def != nil && castOnMove(def, c) {
-				return fmt.Sprintf("move %s to (%d, %d) and activate it there: %s", name(a.CardID), a.X, a.Y, def.Text)
-			}
-		}
-		return fmt.Sprintf("move %s to (%d, %d) on %s", name(a.CardID), a.X, a.Y, b.terrain(target))
-	case engine.ActFlip:
-		if def := b.def(b.byID[a.CardID].Num); def != nil && !def.IsMonster() {
-			return fmt.Sprintf("activate %s: %s", name(a.CardID), def.Text)
-		}
-		return fmt.Sprintf("flip %s face up", name(a.CardID))
-	case engine.ActPosition:
-		if a.Defense {
-			return fmt.Sprintf("switch %s to defense position", name(a.CardID))
-		}
-		return fmt.Sprintf("switch %s to attack position", name(a.CardID))
-	case engine.ActLeader:
-		if c, ok := b.cards[engine.Pos{X: a.X, Y: a.Y}]; ok {
-			return fmt.Sprintf("move your leader to (%d, %d), eating (destroying) your own %s there", a.X, a.Y, name(c.ID))
-		}
-		return fmt.Sprintf("move your leader to (%d, %d)", a.X, a.Y)
-	case engine.ActChoose:
-		if p := b.o.View.Pending; p != nil && a.Choice < len(p.Options) {
-			return "choose " + p.Options[a.Choice].Label
-		}
-		return "choose"
-	case engine.ActEndTurn:
-		return "end your turn"
-	}
-	return a.Type
 }

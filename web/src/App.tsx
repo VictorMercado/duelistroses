@@ -18,9 +18,10 @@ import ProfilePage from "@/components/ui/Profile";
 import TestTools from "@/components/ui/TestTools";
 import Controller from "@/components/ui/Controller";
 import { DisplayBadge } from "@/components/ui/ArenaDisplay";
-import { startDisplaySync } from "@/game/arenaDisplay";
+import { startDisplaySync, useArenaView } from "@/game/arenaDisplay";
 import { bindRenderer } from "@/game/cardTextures";
 import ActivationFlash from "@/components/ui/ActivationFlash";
+import BeatBanner from "@/components/ui/BeatBanner";
 import CardPreview from "@/components/ui/CardPreview";
 import { useMenuStore } from "@/stores/menuStore";
 import DestinyBanner from "@/components/ui/DestinyBanner";
@@ -86,7 +87,7 @@ function RenderOnChange() {
 const FOV = 20;
 const TAN_HALF_FOV = Math.tan((FOV / 2) * DEG);
 // The fixed camera looks down at the board from this angle (OrbitControls' polar angle).
-const POLAR = 140 * DEG;
+const POLAR = 136 * DEG;
 // Straight down: the arena display laid flat on a table (see ArenaDisplay), seen from any side.
 const POLAR_FLAT = 90 * DEG;
 // Screen space kept clear of the board for the HUD: the seat panels on top,
@@ -182,7 +183,7 @@ function Camera() {
   const invalidate = useThree((s) => s.invalidate);
   const playing = useGameStore((s) => s.view !== null);
   // The arena display can look straight down, to lie on a table.
-  const display = useGameStore((s) => s.display);
+  const display = useArenaView();
   const arenaFlat = useUIStore((s) => s.arenaFlat);
   const flat = display && arenaFlat;
   const polar = flat ? POLAR_FLAT : POLAR;
@@ -243,6 +244,21 @@ function Camera() {
 }
 
 /**
+ * The sandbox's arena display test: the controlled seat's phone, as it is
+ * while a display shows the board, in a phone-sized frame beside the board,
+ * so its hand, d-pad and buttons can be tried with the board in view.
+ */
+function PhonePreview() {
+  return (
+    <div className="absolute bottom-2 right-2 z-20 h-[min(800px,calc(var(--app-h,100dvh)-1rem))] w-[min(390px,45vw)] overflow-hidden rounded-[1.5rem] border-4 border-neutral-700 shadow-2xl max-sm:w-[calc(100vw-1rem)] max-sm:h-[60dvh]">
+      <div className="relative h-full w-full">
+        <Controller />
+      </div>
+    </div>
+  );
+}
+
+/**
  * The 3D scene. It subscribes to settings only, never to game state, so playing never re-renders it.
  * It renders on demand: a frame is drawn only when something changed or is animating, so an idle
  * board costs no GPU time (and no battery).
@@ -269,6 +285,7 @@ function Scene() {
 
 export default function App() {
   const showControlPanel = useUIStore((s) => s.showControlPanel);
+  const arenaTest = useUIStore((s) => s.arenaTest);
   const setShowControlPanel = useUIStore((s) => s.setShowControlPanel);
   const showFPS = useUIStore((s) => s.showFPS);
   const status = useGameStore((s) => s.status);
@@ -278,11 +295,12 @@ export default function App() {
   const replaying = useReplayStore((s) => s.doc !== null);
   // With an arena display in the room, the board is on the display and phones are controllers.
   const role = useGameStore(selectRole);
+  // A sandbox trying the arena display out: a phone's controller sits beside the board.
+  const phoneTest = useGameStore((s) => !!s.sandbox) && arenaTest;
   const audio = useGameAudio();
   useWakeLock(role === "display");
-  // Every menu screen with the tab bar has settings: the gear in the top-right corner on
-  // phones and tablets, the bar's Settings tab on large screens.
-  const settingsHere = status !== "idle" || menuScreen !== "admin" || showControlPanel;
+  // In a duel settings open in a panel at the side; the menu has a Settings page of its own.
+  const settingsHere = status !== "idle";
 
   // Input sources and the interaction machine are wired once for the page.
   useEffect(() => {
@@ -297,16 +315,21 @@ export default function App() {
     <div className="fixed inset-x-0 top-0 h-[var(--app-h,100dvh)] w-full overflow-hidden bg-black">
       {/* The board is always there: an empty field behind the menu, the duel once one starts.
           A controller has none: the board is on the arena display. */}
-      {!(inGame && role === "controller") && <Scene />}
+      {/* Beside the phone preview (see PhonePreview) the board takes the rest of a wide screen. */}
+      {!(inGame && role === "controller") && (
+        <div className={`absolute inset-y-0 left-0 ${inGame && phoneTest ? "right-0 sm:right-[calc(min(390px,45vw)+1rem)]" : "right-0"}`}>
+          <Scene />
+        </div>
+      )}
 
-      {status === "idle" && (menuScreen === "lobby" ? <Lobby /> : menuScreen === "admin" ? <AdminDashboard /> : menuScreen === "profile" ? <ProfilePage /> : <Builder />)}
+      {status === "idle" && (menuScreen === "lobby" ? <Lobby /> : menuScreen === "admin" ? <AdminDashboard /> : menuScreen === "profile" ? <ProfilePage /> : menuScreen === "settings" ? <ControlPanel page controlsRef={{ current: null }} {...audio} /> : <Builder />)}
       {status !== "idle" && !inGame && !replaying && <WaitingRoom onLeave={leave} />}
 
       {inGame && role === "controller" && (
         <>
+          {/* The graveyard opens inside the controller (see Controller). */}
           <Controller />
           <ChoiceDialog />
-          <GraveyardView />
           <PausedOverlay />
           <GameOver onLeave={leave} />
           <CardPreview />
@@ -320,6 +343,7 @@ export default function App() {
           <EventLog />
           <FusionSkip />
           <DestinyBanner />
+          <BeatBanner />
           <ActivationFlash />
           <RarityCelebration />
           <PausedOverlay />
@@ -340,6 +364,7 @@ export default function App() {
           <FusionSkip />
           <GraveyardView />
           <DestinyBanner />
+          <BeatBanner />
           <ActivationFlash />
           <RarityCelebration />
           <CardPreview />
@@ -357,14 +382,20 @@ export default function App() {
           <AdminPanel />
           <ThinkingPanel />
           <TestTools />
-          <FocusPortals />
-          <HandView />
-          <ActionBar />
-          <TurnRow />
+          {phoneTest ? <PhonePreview /> : (
+            <>
+              <FocusPortals />
+              <HandView />
+              <ActionBar />
+              <TurnRow />
+            </>
+          )}
           <ChoiceDialog />
           <FusionSkip />
-          <GraveyardView />
+          {/* With the phone preview, the graveyard opens in the phone, as it would. */}
+          {!phoneTest && <GraveyardView />}
           <DestinyBanner />
+          <BeatBanner />
           <ActivationFlash />
           <RarityCelebration />
           <PausedOverlay />
@@ -375,11 +406,10 @@ export default function App() {
       )}
 
       {/* In a duel on phones and tablets the gear sits under your own HUD panel, and this one
-          only shows to close the open panel. Desktops keep it here, in the top-right corner,
-          in a duel; in the menu their tab bar's Settings tab stands in for it. */}
+          only shows to close the open panel. Desktops keep it here, in the top-right corner. */}
       {settingsHere && <button
         onClick={() => setShowControlPanel(!showControlPanel)}
-        className={`fixed right-[max(0.5rem,env(safe-area-inset-right))] top-(--hud-top) z-[70] ${inGame && !showControlPanel ? "hidden lg:flex" : "flex"} ${status === "idle" ? "lg:hidden" : ""} h-9 w-9 items-center justify-center  border border-white/20 bg-black/80 text-sm text-white hover:border-yellow-500 pointer-coarse:h-11 pointer-coarse:w-11`}
+        className={`fixed right-[max(0.5rem,env(safe-area-inset-right))] top-(--hud-top) z-[70] ${inGame && !showControlPanel ? "hidden lg:flex" : "flex"} h-9 w-9 items-center justify-center  border border-white/20 bg-black/80 text-sm text-white hover:border-yellow-500 pointer-coarse:h-11 pointer-coarse:w-11`}
         title="Settings"
         aria-label="Settings"
       >

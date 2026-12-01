@@ -12,6 +12,8 @@ import { useMenuStore, type MenuScreen } from "@/stores/menuStore";
 import CardFace from "./CardFace";
 import { CardInspector } from "./CardPreview";
 import DeckAssistant from "./DeckAssistant";
+import { candidates, fuse, isFusionCard, makeable, MAX_FUSION_DECK, recipesFor } from "@/game/fusionDeck";
+import type { FusionMatcher } from "@/net/api";
 
 const DECK_SIZE = 40;
 // The deck leader has its own slot on top of the 40: 41 in all.
@@ -59,18 +61,33 @@ type Notify = (notice: Notice) => void;
 // --- decks -----------------------------------------------------------------
 
 /** ownerId/ownerName are set when the deck already belongs to someone: an administrator may edit anyone's. */
-interface Draft { id?: string; name: string; leaderNum: number; cards: number[]; isPublic: boolean; ownerId?: string; ownerName?: string; }
-const emptyDraft = (): Draft => ({ name: "New deck", leaderNum: -1, cards: [], isPublic: false });
+/** `fusions` is the fusion deck: fusion monsters, apart from the 40 cards (see game/fusionDeck.ts). */
+interface Draft { id?: string; name: string; leaderNum: number; cards: number[]; fusions: number[]; isPublic: boolean; ownerId?: string; ownerName?: string; }
+const emptyDraft = (): Draft => ({ name: "New deck", leaderNum: -1, cards: [], fusions: [], isPublic: false });
 const draftOf = (deck: DeckSummary, asCopy: boolean): Draft => ({
   id: asCopy ? undefined : deck.id,
   name: asCopy ? `${deck.name} (copy)`.slice(0, 40) : deck.name,
   leaderNum: deck.leaderNum,
   cards: [...deck.cards],
+  fusions: [...(deck.fusions ?? [])],
   isPublic: asCopy ? false : !!deck.isPublic,
   ownerId: asCopy ? undefined : deck.ownerId,
   ownerName: asCopy ? undefined : deck.ownerName,
 });
 const KIND_ORDER = ["monster", "ritual", "spell", "trap"];
+
+/**
+ * The fusion deck after the main deck went from `before` to `after`: the
+ * fusions the new cards make possible are added, strongest first, while
+ * there is room. Ones the player took out stay out until a card added makes
+ * them possible again.
+ */
+function withNewFusions(before: number[], after: number[], fusions: number[]): { fusions: number[]; added: number[]; } {
+  const had = new Set(makeable(before));
+  const added = makeable(after).filter((n) => !had.has(n) && !fusions.includes(n)).slice(0, Math.max(0, MAX_FUSION_DECK - fusions.length));
+  return { fusions: [...fusions, ...added], added };
+}
+const names = (nums: number[]) => nums.map((n) => catalogCard(n)?.name ?? `#${n}`).join(", ");
 
 function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
   const setDeckId = useSessionStore((s) => s.setDeckId);
@@ -103,6 +120,8 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
   // The card open in the preview modal, and the list its ‹ › buttons step through.
   const [inspect, setInspect] = useState<{ num: number; list: number[]; } | null>(null);
   const [deckOpen, setDeckOpen] = useState(false);
+  // The fusion monster whose materials are being picked (see FusionPicker).
+  const [picking, setPicking] = useState<number | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const closeAssistant = useCallback(() => setAssistantOpen(false), []);
@@ -167,6 +186,11 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
   /** How many more copies of a card fit, or why none do. */
   const room = (card: CatalogCard): { free: number; why?: string; } => {
     if (card.locked) return { free: 0, why: `${card.name} is locked.` };
+    if (isFusionCard(card.num)) {
+      if (draft.fusions.includes(card.num)) return { free: 0, why: `${card.name} is in the fusion deck.` };
+      if (draft.fusions.length >= MAX_FUSION_DECK) return { free: 0, why: `The fusion deck is full (${MAX_FUSION_DECK}).` };
+      return { free: 1 };
+    }
     const space = DECK_SIZE - draft.cards.length;
     const copies = MAX_COPIES - (counts.get(card.num) ?? 0);
     if (space <= 0) return { free: 0, why: `The deck is full (${DECK_SIZE} cards).` };
@@ -174,14 +198,33 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
     return { free: Math.min(space, copies) };
   };
 
+  /** Puts cards in the main deck, and the fusions they make possible in the fusion deck. */
+  const addCards = (nums: number[]) => {
+    const cards = [...draft.cards, ...nums];
+    const { fusions, added } = withNewFusions(draft.cards, cards, draft.fusions);
+    setDraft((d) => ({ ...d, cards, fusions }));
+    notify(added.length ? { text: `Fusion deck: added ${names(added)}.` } : null);
+  };
+
   const add = (card: CatalogCard, copies = 1) => {
+    // A fusion monster goes in the fusion deck, once its materials are picked.
+    if (isFusionCard(card.num)) {
+      if (room(card).free > 0) setPicking(card.num);
+      return;
+    }
     const n = Math.min(copies, room(card).free);
     if (n <= 0) return;
-    notify(null);
-    setDraft((d) => ({
-      ...d,
-      cards: [...d.cards, ...Array(n).fill(card.num)],
-    }));
+    addCards(Array<number>(n).fill(card.num));
+  };
+
+  /** The picker's answer: the fusion goes in the fusion deck, the materials picked into the main deck. */
+  const addFusion = (fusion: number, materials: number[]) => {
+    const cards = [...draft.cards, ...materials];
+    const { fusions, added } = withNewFusions(draft.cards, cards, draft.fusions.includes(fusion) ? draft.fusions : [...draft.fusions, fusion]);
+    setDraft((d) => ({ ...d, cards, fusions }));
+    setPicking(null);
+    const also = added.filter((n) => n !== fusion);
+    notify({ text: `${catalogCard(fusion)?.name} is in the fusion deck${materials.length ? `; added ${names(materials)} to the deck` : ""}.${also.length ? ` They also make ${names(also)}.` : ""}` });
   };
 
   const open = (num: number, list: number[]) => { playSfx("infoUp", 0.4); setFocus(num); setInspect({ num, list }); };
@@ -209,6 +252,7 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
   }, [inspect, step]);
 
   const remove = (num: number) => setDraft((d) => {
+    if (isFusionCard(num)) return { ...d, fusions: d.fusions.filter((n) => n !== num) };
     const index = d.cards.lastIndexOf(num);
     const next = d.cards.filter((_, i) => i !== index);
     return { ...d, cards: next };
@@ -225,8 +269,9 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
   const savedDeck = draft.id ? [...mine, ...made].find((d) => d.id === draft.id) : undefined;
   const dirty = draft.id
     ? !!savedDeck && (savedDeck.name !== draft.name || savedDeck.leaderNum !== draft.leaderNum
-      || !!savedDeck.isPublic !== draft.isPublic || savedDeck.cards.join() !== draft.cards.join())
-    : draft.cards.length > 0 || draft.leaderNum >= 0;
+      || !!savedDeck.isPublic !== draft.isPublic || savedDeck.cards.join() !== draft.cards.join()
+      || (savedDeck.fusions ?? []).join() !== draft.fusions.join())
+    : draft.cards.length > 0 || draft.fusions.length > 0 || draft.leaderNum >= 0;
   /** The quick deck picker: "" starts a new deck; anything else opens that saved deck. */
   const pick = (id: string) => {
     if (id === (draft.id ?? "")) return;
@@ -246,7 +291,7 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
     setBusy(true);
     try {
       const saved = await saveDeck(token, {
-        name: draft.name, leaderNum: draft.leaderNum, cards: draft.cards, isPublic: draft.isPublic,
+        name: draft.name, leaderNum: draft.leaderNum, cards: draft.cards, fusions: draft.fusions, isPublic: draft.isPublic,
         ownerId: draft.id ? undefined : draft.ownerId,
       }, draft.id);
       setDraft((d) => ({ ...d, id: saved.id }));
@@ -284,6 +329,9 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
     .sort((a, b) => KIND_ORDER.indexOf(a.card.kind) - KIND_ORDER.indexOf(b.card.kind) || (b.card.level ?? 0) - (a.card.level ?? 0) || a.card.name.localeCompare(b.card.name));
   const problem = draft.cards.length !== DECK_SIZE ? `${DECK_SIZE - draft.cards.length} more card(s) needed` : draft.leaderNum < 0 ? "choose a deck leader" : "";
   const leaderCard = draft.leaderNum >= 0 ? catalogCard(draft.leaderNum) : undefined;
+  // The fusion deck, and which of its fusions the main deck can make now.
+  const canMake = useMemo(() => new Set(makeable(draft.cards)), [draft.cards]);
+  const fusionEntries = draft.fusions.map((num) => catalogCard(num)).filter((card): card is CatalogCard => !!card);
   // Everything in the deck, the leader's slot included: out of CAPACITY.
   const filled = draft.cards.length + (leaderCard ? 1 : 0);
   const focused = focus !== null ? catalogCard(focus) : undefined;
@@ -364,6 +412,27 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
               <button className="border border-current/30 px-2 text-xs hover:border-current pointer-coarse:min-h-9 pointer-coarse:px-3" title="Remove one" onClick={() => remove(card.num)}>−</button>
             </div>
           ))}
+
+          {/* The fusion deck: apart from the 40, filled as materials go in. */}
+          <p className="mt-3 flex items-baseline justify-between text-xs text-white/60">
+            <span><b className="text-violet-300">Fusion deck</b> · takes no deck slots</span>
+            <span className={draft.fusions.length >= MAX_FUSION_DECK ? "text-yellow-300" : ""}>{draft.fusions.length}/{MAX_FUSION_DECK}</span>
+          </p>
+          {fusionEntries.length === 0 && (
+            <p className="mt-1 text-[11px] text-white/45">Open a fusion monster and tap <i>Add to fusion deck</i> to pick its materials. Adding materials adds the fusions they make.</p>
+          )}
+          {fusionEntries.map((card) => (
+            <div key={card.num} className={`mb-px flex items-center gap-2 border border-black/20 px-2 py-1 text-xs text-black ${ROW_TONES.fusion}`} onMouseEnter={() => setFocus(card.num)}>
+              <button
+                className="flex-1 truncate text-left font-semibold hover:underline"
+                title="Preview"
+                onClick={() => open(card.num, fusionEntries.map((c) => c.num))}
+              >{card.name}</button>
+              {!canMake.has(card.num) && <span className="bg-black/70 px-1 text-[10px] text-yellow-300" title="No pair of cards in the main deck fuses into this">no materials</span>}
+              <span className="text-black/70">{card.atk}/{card.def}</span>
+              <button className="border border-current/30 px-2 text-xs hover:border-current pointer-coarse:min-h-9 pointer-coarse:px-3" title="Take out of the fusion deck" onClick={() => remove(card.num)}>−</button>
+            </div>
+          ))}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -372,10 +441,10 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
           <button
             className={ghost}
             disabled={filled === 0}
-            title="Take every card and the leader out of this deck"
+            title="Take every card, the fusion deck and the leader out of this deck"
             onClick={() => {
               if (confirm(`Clear all ${filled} card${filled === 1 ? "" : "s"} from "${draft.name}"? ${draft.id ? "The saved deck stays as it was until you save." : "This can't be undone."}`)) {
-                setDraft((d) => ({ ...d, cards: [], leaderNum: -1 }));
+                setDraft((d) => ({ ...d, cards: [], fusions: [], leaderNum: -1 }));
               }
             }}
           >🗑 Clear</button>
@@ -467,14 +536,17 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
               onMouseEnter={() => setFocus(card.num)}
               title={card.text}
               // Off-screen tiles skip layout and painting until scrolled near (12rem: a tile's height, about).
-              className={`relative border border-white/15 bg-black/50 p-1 text-left [contain-intrinsic-size:auto_12rem] [content-visibility:auto] hover:border-yellow-400 active:border-yellow-400 ${card.implemented === false && !card.locked ? "opacity-50 grayscale" : ""}`}
+              className={`group relative border border-white/15 bg-black/50 p-1 text-left [contain-intrinsic-size:auto_10rem] [content-visibility:auto] hover:border-yellow-400 active:border-yellow-400 ${card.implemented === false && !card.locked ? "opacity-50 grayscale" : ""}`}
             >
               <CardFace num={card.num} className="w-full" />
               {card.locked && <span className="absolute inset-x-1 top-1 flex aspect-[68/98] items-center justify-center bg-black/55 text-2xl" title="Locked">🔒</span>}
               {card.num === draft.leaderNum && <span className="absolute left-1.5 top-1.5 bg-black/80 px-1 text-[11px] text-yellow-300 shadow" title="Deck leader">♛</span>}
-              {counts.has(card.num) && <span className="absolute right-1.5 top-1.5 bg-yellow-400 px-1.5 text-[11px] font-bold text-black shadow">{counts.get(card.num)}</span>}
-              <span className="mt-0.5 block truncate text-[10px] lg:mt-1 lg:text-[11px]">{card.name}</span>
-              <span className="block truncate text-[9px] text-white/50 lg:text-[10px]">{card.kind === "monster" ? `★${card.level} ${card.atk}/${card.def}` : card.kind} · {card.deckCost ?? 0}</span>
+              <span className="absolute right-1.5 top-1.5 flex flex-col items-end gap-0.5">
+                <span className="min-w-[1.25rem] bg-yellow-400 px-1 text-center text-[10px] font-bold text-black shadow" title="Deck cost">{card.deckCost ?? 0}</span>
+                {counts.has(card.num) && <span className="min-w-[1.25rem] bg-yellow-400 px-1 text-center text-[11px] font-bold text-black shadow" title="Copies in deck">×{counts.get(card.num)}</span>}
+                {draft.fusions.includes(card.num) && <span className="min-w-[1.25rem] bg-violet-400 px-1 text-center text-[11px] font-bold text-black shadow" title="In the fusion deck">F</span>}
+              </span>
+              <span className="pointer-events-none absolute inset-x-1 bottom-1 bg-black/85 px-1 py-0.5 text-[10px] leading-tight text-white opacity-0 transition-opacity group-hover:opacity-100 lg:text-[11px]">{card.name}</span>
             </button>
           ))}
           {matching.length > shown.length && (
@@ -521,8 +593,8 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
         onClose={closeAssistant}
         onUse={(p, asNew) => {
           setDraft((d) => asNew
-            ? { ...emptyDraft(), name: p.name.slice(0, 40), leaderNum: p.leaderNum, cards: [...p.cards], ownerId: d.ownerId, ownerName: d.ownerName }
-            : { ...d, name: d.id ? d.name : p.name.slice(0, 40), leaderNum: p.leaderNum, cards: [...p.cards] });
+            ? { ...emptyDraft(), name: p.name.slice(0, 40), leaderNum: p.leaderNum, cards: [...p.cards], fusions: p.fusionDeck ?? makeable(p.cards).slice(0, MAX_FUSION_DECK), ownerId: d.ownerId, ownerName: d.ownerName }
+            : { ...d, name: d.id ? d.name : p.name.slice(0, 40), leaderNum: p.leaderNum, cards: [...p.cards], fusions: p.fusionDeck ?? makeable(p.cards).slice(0, MAX_FUSION_DECK) });
           setAssistantOpen(false);
           notify({ text: `Loaded "${p.name}". Save it to keep it.` });
         }}
@@ -569,6 +641,7 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
           name={draft.name}
           leader={leaderCard?.num}
           cards={entries.flatMap(({ card, count }) => Array<number>(count).fill(card.num))}
+          fusions={draft.fusions}
           filled={filled}
           cost={cost}
           onOpen={(num, list) => open(num, list)}
@@ -588,6 +661,7 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
         >
           <DeckActions
             card={inspected}
+            fusionDeck={isFusionCard(inspected.num) ? { has: draft.fusions.includes(inspected.num), size: draft.fusions.length } : undefined}
             count={counts.get(inspected.num) ?? 0}
             total={draft.cards.length}
             leader={draft.leaderNum === inspected.num}
@@ -601,6 +675,15 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
           />
         </CardInspector>
       )}
+
+      {picking !== null && (
+        <FusionPicker
+          num={picking}
+          deck={draft.cards}
+          onAdd={(materials) => addFusion(picking, materials)}
+          onClose={() => setPicking(null)}
+        />
+      )}
     </div>
   );
 }
@@ -610,8 +693,8 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
  * first, then each copy of each card in the deck list's order. Tapping a card
  * opens it in the inspector, which sits above this.
  */
-function DeckPreview({ name, leader, cards, filled, cost, onOpen, onClose }: {
-  name: string; leader?: number; cards: number[]; filled: number; cost: number;
+function DeckPreview({ name, leader, cards, fusions, filled, cost, onOpen, onClose }: {
+  name: string; leader?: number; cards: number[]; fusions: number[]; filled: number; cost: number;
   onOpen: (num: number, list: number[]) => void; onClose: () => void;
 }) {
   useEffect(() => {
@@ -619,7 +702,7 @@ function DeckPreview({ name, leader, cards, filled, cost, onOpen, onClose }: {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
-  const list = [...new Set(leader != null ? [leader, ...cards] : cards)];
+  const list = [...new Set(leader != null ? [leader, ...cards, ...fusions] : [...cards, ...fusions])];
   return (
     <div
       role="dialog"
@@ -648,6 +731,18 @@ function DeckPreview({ name, leader, cards, filled, cost, onOpen, onClose }: {
             </button>
           ))}
         </div>
+        {fusions.length > 0 && (
+          <>
+            <p className="mb-2 mt-4 text-sm font-bold text-violet-300">Fusion deck <span className="font-normal text-white/50">· {fusions.length}/{MAX_FUSION_DECK}</span></p>
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(5.5rem,1fr))] gap-2 sm:grid-cols-[repeat(auto-fill,minmax(7rem,1fr))] lg:grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))]">
+              {fusions.map((num) => (
+                <button key={num} className="hover:ring-2 hover:ring-violet-300" onClick={() => onOpen(num, list)}>
+                  <CardFace num={num} className="w-full" />
+                </button>
+              ))}
+            </div>
+          </>
+        )}
       </div>
     </div>
   );
@@ -655,6 +750,8 @@ function DeckPreview({ name, leader, cards, filled, cost, onOpen, onClose }: {
 
 interface DeckActionsProps {
   card: CatalogCard;
+  /** Set for a fusion monster: whether it is in the fusion deck, and how full that is. */
+  fusionDeck?: { has: boolean; size: number; };
   count: number;
   total: number;
   leader: boolean;
@@ -669,13 +766,22 @@ interface DeckActionsProps {
 }
 
 /** The deck controls under the previewed card. */
-function DeckActions({ card, count, total, leader, room, position, onAdd, onRemove, onLeader, onStep, onClose }: DeckActionsProps) {
+function DeckActions({ card, fusionDeck, count, total, leader, room, position, onAdd, onRemove, onLeader, onStep, onClose }: DeckActionsProps) {
   const monster = card.kind === "monster";
   return (
     <div className="mt-4 flex flex-col gap-3 border-t border-white/10 pt-3 text-xs">
       <div className="flex flex-wrap gap-x-3 gap-y-1 text-white/70">
-        <span>In deck <b className="text-white">{count}/{MAX_COPIES}</b></span>
-        <span>Deck <b className={total === DECK_SIZE ? "text-emerald-300" : "text-white"}>{total}/{DECK_SIZE}</b></span>
+        {fusionDeck ? (
+          <>
+            <span className="text-violet-300">Fusion monster: goes in the fusion deck, not the 40</span>
+            <span>Fusion deck <b className="text-white">{fusionDeck.size}/{MAX_FUSION_DECK}</b></span>
+          </>
+        ) : (
+          <>
+            <span>In deck <b className="text-white">{count}/{MAX_COPIES}</b></span>
+            <span>Deck <b className={total === DECK_SIZE ? "text-emerald-300" : "text-white"}>{total}/{DECK_SIZE}</b></span>
+          </>
+        )}
         <span>Deck cost <b className="text-white">{card.deckCost ?? 0}</b></span>
         {leader && <span className="text-yellow-300">♛ Deck leader</span>}
       </div>
@@ -683,12 +789,13 @@ function DeckActions({ card, count, total, leader, room, position, onAdd, onRemo
         : card.implemented === false && <p className="text-white/50">This card's effect is not available in the game yet.</p>}
 
       <div className="flex flex-wrap gap-2">
-        <button className={button} disabled={room.free < 1} onClick={() => onAdd(1)} autoFocus>Add to deck</button>
-        {room.free > 1 && <button className={ghost} onClick={() => onAdd(room.free)}>Add ×{room.free}</button>}
+        <button className={button} disabled={room.free < 1} onClick={() => onAdd(1)} autoFocus>{fusionDeck ? "Add to fusion deck…" : "Add to deck"}</button>
+        {!fusionDeck && room.free > 1 && <button className={ghost} onClick={() => onAdd(room.free)}>Add ×{room.free}</button>}
         {/* The leader has its own slot: setting one never uses up a deck slot. */}
         {monster && !leader && !card.locked && <button className={ghost} onClick={() => onLeader(true)}>Set as leader ♛</button>}
         {leader && <button className={ghost} onClick={() => onLeader(false)}>Remove as leader</button>}
         {count > 0 && <button className={danger} onClick={onRemove}>Remove one</button>}
+        {fusionDeck?.has && <button className={danger} onClick={onRemove}>Remove from fusion deck</button>}
       </div>
       {room.why && <p className="text-yellow-300/80">{room.why}</p>}
 
@@ -701,6 +808,147 @@ function DeckActions({ card, count, total, leader, room, position, onAdd, onRemo
           </>
         )}
         <button className={`${ghost} ml-auto`} onClick={() => { playSfx("cancel", 0.4); onClose(); }}>Cancel</button>
+      </div>
+    </div>
+  );
+}
+
+// --- fusion materials ----------------------------------------------------------
+
+/** One side of a recipe in words: a card's name, a type, or how many cards it takes. */
+function sideLabel(m: FusionMatcher): string {
+  if (m.num !== undefined) return catalogCard(m.num)?.name ?? `#${m.num}`;
+  if (m.nums?.length === 1) return catalogCard(m.nums[0])?.name ?? `#${m.nums[0]}`;
+  if (m.type) return `any ${m.type}`;
+  return `one of ${m.nums?.length ?? 0} cards`;
+}
+
+/**
+ * Picking the materials for a fusion monster going into the fusion deck: one
+ * card for each side of its recipe, cards already in the deck first. Once one
+ * side is picked, the other offers only cards that make this fusion with it.
+ * Whatever the deck does not hold yet is added to it.
+ */
+function FusionPicker({ num, deck, onAdd, onClose }: {
+  num: number; deck: number[]; onAdd: (materials: number[]) => void; onClose: () => void;
+}) {
+  const fusion = catalogCard(num);
+  const recipes = useMemo(() => recipesFor(num), [num]);
+  const [which, setWhich] = useState(0);
+  const recipe = recipes[which];
+  const [a, setA] = useState<number | null>(null);
+  const [b, setB] = useState<number | null>(null);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const counts = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const n of deck) map.set(n, (map.get(n) ?? 0) + 1);
+    return map;
+  }, [deck]);
+  // Cards already in the deck lead; the rest stay cheapest first.
+  const inDeckFirst = useCallback((list: CatalogCard[]) => [...list].sort((x, y) => Number(counts.has(y.num)) - Number(counts.has(x.num))), [counts]);
+  const sideA = useMemo(() => (recipe ? inDeckFirst(candidates(recipe.a)) : []), [recipe, inDeckFirst]);
+  const sideB = useMemo(() => (recipe ? inDeckFirst(candidates(recipe.b)) : []), [recipe, inDeckFirst]);
+  const makes = (x: number, y: number) => fuse(catalogCard(x)!, catalogCard(y)!)?.num === num;
+  const optionsA = b === null ? sideA : sideA.filter((c) => makes(c.num, b));
+  const optionsB = a === null ? sideB : sideB.filter((c) => makes(a, c.num));
+  const alreadyMakes = useMemo(() => makeable(deck).includes(num), [deck, num]);
+
+  // What the pair needs added: a card the deck lacks (or a second copy, for a pair of the same card).
+  const adds: number[] = [];
+  if (a !== null && b !== null) {
+    const used = new Map<number, number>();
+    for (const n of [a, b]) {
+      if ((counts.get(n) ?? 0) - (used.get(n) ?? 0) > 0) used.set(n, (used.get(n) ?? 0) + 1);
+      else adds.push(n);
+    }
+  }
+  const free = DECK_SIZE - deck.length;
+  const tooMany = adds.find((n) => (counts.get(n) ?? 0) + adds.filter((x) => x === n).length > MAX_COPIES);
+  const problem = adds.length > free ? `The deck has room for ${free} more card${free === 1 ? "" : "s"}; take some out first.`
+    : tooMany !== undefined ? `At most ${MAX_COPIES} copies of ${catalogCard(tooMany)?.name}.` : "";
+
+  const pickRecipe = (i: number) => { setWhich(i); setA(null); setB(null); };
+  const column = (title: string, options: CatalogCard[], picked: number | null, pick: (n: number | null) => void) => (
+    <div className="flex min-h-0 flex-1 flex-col gap-1.5">
+      <p className="text-xs text-white/60">{title} <span className="text-white/40">· {options.length}</span></p>
+      <div className="grid min-h-0 flex-1 grid-cols-[repeat(auto-fill,minmax(4.5rem,1fr))] content-start gap-1.5 overflow-y-auto overscroll-contain sm:grid-cols-[repeat(auto-fill,minmax(5.5rem,1fr))]">
+        {options.length === 0 && <p className="col-span-full text-xs text-white/40">Nothing here makes {fusion?.name} with that pick.</p>}
+        {options.map((card) => (
+          <button
+            key={card.num}
+            onClick={() => pick(picked === card.num ? null : card.num)}
+            title={card.name}
+            className={`relative border p-0.5 text-left [contain-intrinsic-size:auto_8rem] [content-visibility:auto] ${picked === card.num ? "border-violet-300 bg-violet-500/30 ring-2 ring-violet-300" : "border-white/15 bg-black/50 hover:border-violet-300"}`}
+          >
+            <CardFace num={card.num} className="w-full" />
+            {counts.has(card.num) && <span className="absolute right-1 top-1 bg-yellow-400 px-1 text-[10px] font-bold text-black shadow" title="Already in the deck">×{counts.get(card.num)}</span>}
+            <span className="block truncate text-[10px]">{card.name}</span>
+            <span className="block truncate text-[9px] text-white/50">{card.atk ?? 0}/{card.def ?? 0} · {card.deckCost ?? 0}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Materials for ${fusion?.name}`}
+      className="fixed inset-0 z-[80] flex items-stretch justify-center bg-black/85 px-[max(0.5rem,env(safe-area-inset-left))] pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-[max(0.5rem,env(safe-area-inset-top))] md:items-center md:p-6"
+      onClick={onClose}
+    >
+      <div className={`${panel} w-full max-w-4xl md:max-h-[90vh]`} onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-start gap-3">
+          <CardFace num={num} className="w-16 shrink-0 sm:w-20" />
+          <div className="min-w-0 flex-1 text-xs">
+            <p className="text-[10px] uppercase tracking-wide text-violet-300">Add to the fusion deck</p>
+            <p className="truncate text-base font-bold text-yellow-200">{fusion?.name}</p>
+            <p className="text-white/50">{fusion?.atk}/{fusion?.def} · takes no deck slot</p>
+            <p className="mt-1 text-white/70">
+              {alreadyMakes ? "Your deck can already make it. Pick a pair to add more materials, or just add it."
+                : "Pick one card for each side. Cards your deck lacks are added to it."}
+            </p>
+          </div>
+          <button className={mini} onClick={onClose} aria-label="Close">✕</button>
+        </div>
+
+        {/* A fusion several recipes make: one tab each. */}
+        {recipes.length > 1 && (
+          <div className="flex flex-wrap gap-1">
+            {recipes.map((r, i) => (
+              <button key={i} className={`${mini} ${i === which ? "border-violet-300 text-violet-200" : ""}`} onClick={() => pickRecipe(i)}>
+                {r.rule ?? `${sideLabel(r.a)} + ${sideLabel(r.b)}`}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {recipe ? (
+          <div className="flex min-h-0 flex-1 flex-col gap-3 sm:flex-row">
+            {column(sideLabel(recipe.a), optionsA, a, setA)}
+            <div className="hidden self-center text-2xl text-violet-300 sm:block">+</div>
+            {column(sideLabel(recipe.b), optionsB, b, setB)}
+          </div>
+        ) : <p className="text-sm text-white/50">No recipe makes this card.</p>}
+
+        <div className="flex flex-wrap items-center gap-2 border-t border-white/10 pt-2 text-xs">
+          <span className="min-w-0 flex-1 text-white/70">
+            {problem ? <span className="text-yellow-300">{problem}</span>
+              : a === null || b === null ? "Pick both materials."
+              : adds.length ? <>Adds <b className="text-white">{names(adds)}</b> to the deck ({free} free).</>
+              : "Both are already in the deck."}
+          </span>
+          {alreadyMakes && <button className={ghost} onClick={() => onAdd([])}>Just add it</button>}
+          <button className={button} disabled={a === null || b === null || !!problem} onClick={() => onAdd(adds)}>
+            {adds.length ? `Add fusion + ${adds.length} card${adds.length === 1 ? "" : "s"}` : "Add fusion"}
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -883,8 +1131,7 @@ export default function Builder() {
   return (
     <div className={`absolute inset-0 z-40 flex flex-col gap-2 overscroll-contain bg-black/40 p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] pt-(--hud-top) font-mono text-white lg:gap-3 lg:overflow-hidden lg:p-3 lg:pr-[max(0.75rem,env(safe-area-inset-right))] lg:pt-[max(3.5rem,calc(env(safe-area-inset-top)+3rem))] ${screen === "maps" ? "overflow-y-auto" : "overflow-hidden"}`}>
       {/* The menu's tab bar: in this column on phones and tablets, at the top centre on large screens. */}
-      {/* Phones and tablets: room on the right for the settings gear (App). */}
-      <MenuTabs className="shrink-0 mr-[3.25rem]" />
+      <MenuTabs className="shrink-0" />
       <header className="flex flex-col gap-1.5 lg:flex-row lg:flex-wrap lg:items-center lg:gap-2">
         <h1 className="max-lg:hidden text-lg font-bold leading-tight text-yellow-300 lg:order-2 lg:mr-2 lg:pr-0 lg:text-xl">{screen === "maps" ? "Map editor" : "Deck builder"}</h1>
         <div className="flex items-center gap-1.5 lg:contents">

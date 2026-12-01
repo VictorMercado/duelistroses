@@ -1,5 +1,7 @@
 package engine
 
+import "fmt"
+
 // Apply runs one action for a seat. On a RuleError nothing has changed. Every
 // handler validates fully before it mutates, which is what keeps that promise.
 func (g *Game) Apply(seat int, a Action) error {
@@ -10,6 +12,7 @@ func (g *Game) Apply(seat int, a Action) error {
 	if s == nil || !s.Alive {
 		return RuleError("You are not in this duel")
 	}
+	g.nextBeat()
 
 	// Conceding is the one thing a player may do out of turn.
 	if a.Type == ActConcede {
@@ -239,7 +242,7 @@ func (g *Game) actSummon(s *Seat, a Action) error {
 		return RuleError("Those cards cannot be combined")
 	}
 	if cost > s.Stars && !g.Unlimited {
-		return RuleError("Not enough summoning power")
+		return RuleError(fmt.Sprintf("Not enough summoning power: ★%d needed, you have ★%d", cost, s.Stars))
 	}
 	// A card with no room on the field may still be played: it lands, and is
 	// destroyed on the spot (see overflow). The play and its stars are spent.
@@ -283,9 +286,11 @@ func (g *Game) actSummon(s *Seat, a Action) error {
 	}
 	if result != nil && overflow {
 		g.place(result, target)
+		g.nextBeat() // the card lands, after the chain that made it...
 		g.emit(Event{Type: "summon", Seat: s.Index, CardID: result.ID, X: target.X, Y: target.Y, Num: publicNum(result)})
 		// Shown to everyone as it goes, the way a crushed monster is.
 		result.FaceDown = false
+		g.nextBeat() // ...and only then is torn apart
 		g.bury(result, "overflow", noOne)
 		return nil
 	}
@@ -293,6 +298,7 @@ func (g *Game) actSummon(s *Seat, a Action) error {
 		g.place(result, target)
 		s.LastPlayed = result.ID
 		s.Stats.Summons++
+		g.nextBeat() // the card lands, after the chain that made it
 		g.emit(Event{Type: "summon", Seat: s.Index, CardID: result.ID, X: target.X, Y: target.Y, Num: publicNum(result)})
 		g.enterTile(result)
 	}
@@ -306,6 +312,8 @@ func (g *Game) actSummon(s *Seat, a Action) error {
 // do not fuse: the newer one knocks the older into the graveyard. Only what
 // reaches the field is paid for, so a knocked-out card (and whatever was
 // merged into it) costs nothing, and base was paid for when it was played.
+// A fusion costs its most expensive material, never the card it makes: the
+// player can see that cost in their hand without knowing every recipe.
 func (g *Game) mergePlan(base *CardDef, cards []*Card) (*CardDef, int, bool) {
 	level := func(d *CardDef) int {
 		if d.IsMonster() {
@@ -323,12 +331,12 @@ func (g *Game) mergePlan(base *CardDef, cards []*Card) (*CardDef, int, bool) {
 			return nil, 0, false
 		case "fuse":
 			if fused := g.Cat.Fuse(running, next.Def); fused != nil {
-				running, cost = fused, cost+level(next.Def)
+				running, cost = fused, max(cost, level(next.Def))
 			} else {
 				running, cost = next.Def, level(next.Def)
 			}
 		case "equip":
-			cost += level(next.Def)
+			cost = max(cost, level(next.Def))
 			if !running.IsMonster() {
 				running = next.Def
 			}
@@ -420,6 +428,7 @@ func (g *Game) combine(base, add *Card) *Card {
 			g.nextID++
 			g.Cards[result.ID] = result
 			result.Acted = add.Acted
+			result.Materials = []Material{{Num: base.Def.Num, Home: base.Home}, {Num: add.Def.Num, Home: add.Home}}
 			record("fuse", result, 0)
 			g.bury(base, "fusion", noOne)
 			g.bury(add, "fusion", noOne)
@@ -495,7 +504,12 @@ func (g *Game) canEnter(c *Card, p Pos) bool {
 		// the place of their monster, so the team has no more than before.)
 		return g.allyMerge(occ.Def, c.Def)
 	}
-	return c.Def.IsMonster()
+	if c.Def.IsMonster() {
+		return true
+	}
+	// A spell or trap eats an enemy spell or trap. Any face-down card may be
+	// one, so it may try those too; a face-up monster plainly is not.
+	return occ.FaceDown || !occ.Def.IsMonster()
 }
 
 // MoveTargets maps every square a card can move to (or attack) this turn to
@@ -616,6 +630,8 @@ func (g *Game) actMove(s *Seat, a Action) error {
 		result := g.combine(occ, c)
 		g.emit(Event{Type: "move", Seat: s.Index, CardID: result.ID, X: target.X, Y: target.Y})
 		g.enterTile(result)
+	case !c.Def.IsMonster():
+		g.eatCard(c, occ, castOnLanding)
 	case occ.Def.IsMonster():
 		g.battle(c, occ)
 	default:
@@ -659,6 +675,7 @@ func (g *Game) crush(c *Card, by int) {
 	}
 	if g.Tiles[c.Pos] == TerrainCrush && c.Def.Type != "immortal" && c.Def.Atk >= 1500 {
 		c.FaceDown = false
+		g.nextBeat() // seen standing there first
 		g.bury(c, "crushed", by)
 	}
 }
@@ -681,6 +698,10 @@ func (g *Game) attackLeader(c *Card, leader *Seat) {
 	if g.springAttackTraps(c, leader.Index) {
 		return
 	}
+	// A trap guarding the leader's square stops the attack before it lands.
+	if g.springZoneTraps(c, leader.Leader) && (!c.OnBoard || g.bound(c)) {
+		return
+	}
 	amount := g.atk(c, g.Tiles[c.Pos])
 	if g.ability(c, "shapesnatch") != nil && leader.LeaderDef != nil {
 		amount = leader.LeaderDef.Atk
@@ -688,6 +709,7 @@ func (g *Game) attackLeader(c *Card, leader *Seat) {
 	st := &g.Seats[c.Owner].Stats
 	st.Attacks++
 	st.DirectAttacks++
+	g.nextBeat()
 	g.emit(Event{Type: "attack", Seat: c.Owner, CardID: c.ID, Num: cardNum(c.Def.Num), Target: -1, X: leader.Leader.X, Y: leader.Leader.Y, Amount: amount})
 	done := g.crediting(c)
 	g.damage(leader.Index, amount, "direct attack", c.Owner)
@@ -711,6 +733,10 @@ func (g *Game) battle(att, def *Card) {
 	if g.springAttackTraps(att, def.Owner) {
 		return
 	}
+	// A trap guarding the defender's square stops the attack before it lands.
+	if g.springZoneTraps(att, target) && !engaged() {
+		return
+	}
 	g.revealIn(def, att)
 	if !engaged() {
 		return
@@ -726,6 +752,7 @@ func (g *Game) battle(att, def *Card) {
 	attSwing, defSwing := g.whimSwing(att), g.whimSwing(def)
 	power := g.fight(att, def, terrain, false, attSwing)
 	g.Seats[att.Owner].Stats.Attacks++
+	g.nextBeat()
 	g.emit(Event{Type: "attack", Seat: att.Owner, CardID: att.ID, Num: cardNum(att.Def.Num), Target: def.ID, X: target.X, Y: target.Y, Amount: power})
 
 	// Battle damage skips a player whose monster in this fight shields it.
@@ -810,6 +837,39 @@ func (g *Game) battle(att, def *Card) {
 	if attackerFell {
 		g.destroyedInBattle(att, def)
 	}
+	// A winner that took the square has stepped next to whatever traps are
+	// around it, as if it had walked there (Trap Hole and friends).
+	if defenderFell && att.OnBoard && att.Pos == target && !g.bound(att) {
+		g.springMoveTraps(att)
+	}
+}
+
+// eatCard is a spell or trap moving onto an enemy card (see canEnter). An
+// enemy spell or trap is wiped off the board and the mover takes its square,
+// as in Duelists of the Roses; no trap goes off, since only monsters set them
+// off. A face-down monster is no meal: the mover is destroyed against it, and
+// the monster stays face down.
+func (g *Game) eatCard(c, occ *Card, castOnLanding bool) {
+	target := occ.Pos
+	if occ.Def.IsMonster() {
+		g.bury(c, "trampled", occ.Owner)
+		return
+	}
+	g.bury(occ, "trampled", c.Owner)
+	if !c.OnBoard || g.Board[target] != nil || g.Tiles[target] == TerrainLabyrinth {
+		return
+	}
+	g.place(c, target)
+	g.emit(Event{Type: "move", Seat: c.Owner, CardID: c.ID, X: target.X, Y: target.Y})
+	g.enterTile(c)
+	if castOnLanding && c.OnBoard && c.Def.Kind == KindSpell {
+		g.reveal(c)
+		// The card it ate may have been all it could be cast on: it then
+		// stays face up where it landed.
+		if g.canActivate(c) == nil {
+			g.activate(c)
+		}
+	}
 }
 
 // attackSpell is a monster walking onto an enemy spell or trap. Walking onto
@@ -832,7 +892,7 @@ func (g *Game) attackSpell(att, spell *Card) {
 	sprung := false
 	if !spell.OnBoard {
 		// Gone already (a disposable attack trap that went off): nothing to trample.
-	} else if spell.FaceDown && spell.Def.Kind == KindTrap && trapFires(spell, att, g) {
+	} else if spell.FaceDown && spell.Def.Kind == KindTrap && trapFires(spell, att, att.Pos, g) {
 		sprung = true
 		g.fireMoveTrap(spell, att)
 	} else {

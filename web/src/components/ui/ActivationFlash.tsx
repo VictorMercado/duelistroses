@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import CardFace from "./CardFace";
 import { SEAT_COLORS } from "@/const";
 import { catalogCard } from "@/game/catalog";
-import { nextActivation, useActivationStore, type FlashCard } from "@/stores/activationStore";
+import { clearActivations, nextActivation, useActivationStore, type FlashCard } from "@/stores/activationStore";
 
 /**
  * What one update set off, in the middle of the screen for about a second:
@@ -34,7 +34,7 @@ const SPARKLES = [
 export default function ActivationFlash() {
   const shown = useActivationStore((s) => s.queue[0]);
   // Leaving the duel drops whatever was still waiting.
-  useEffect(() => () => useActivationStore.setState({ queue: [] }), []);
+  useEffect(() => () => clearActivations(), []);
   if (!shown) return null;
   const anyDestroyed = shown.cards.some((c) => c.destroyed);
   const allDestroyed = shown.cards.every((c) => c.destroyed);

@@ -77,3 +77,27 @@ func TestAttackTrapsInOrder(t *testing.T) {
 		t.Fatalf("the wall went off first: on board %v, ATK %d", wall.OnBoard, g.here(att))
 	}
 }
+
+// A trap whose zone covers the attacked monster goes off before the battle,
+// while the attacker is still outside the zone: the defender survives.
+func TestZoneTrapStopsAttackBeforeBattle(t *testing.T) {
+	// Trap Hole destroys the attacker before it lands the blow.
+	g := duel(t)
+	pit := put(g, 30, 1, 0, 4, true)
+	def := put(g, 1, 1, 0, 3, false)
+	att := put(g, 2, 0, 0, 2, false) // two steps from the trap: outside its zone
+	must(t, g, 0, Action{Type: ActMove, CardID: att.ID, X: 0, Y: 3})
+	if att.OnBoard || !def.OnBoard || pit.OnBoard {
+		t.Fatalf("the pit should take the attacker first: attacker %v, defender %v, pit %v", att.OnBoard, def.OnBoard, pit.OnBoard)
+	}
+
+	// Spellbinding Circle binds the attacker before it lands the blow.
+	g = duel(t)
+	put(g, 31, 1, 0, 4, true)
+	def = put(g, 1, 1, 0, 3, false)
+	att = put(g, 2, 0, 0, 2, false)
+	must(t, g, 0, Action{Type: ActMove, CardID: att.ID, X: 0, Y: 3})
+	if !def.OnBoard || att.Pos != (Pos{0, 2}) || !g.bound(att) {
+		t.Fatalf("the circle should bind the attacker first: defender %v, attacker at %v", def.OnBoard, att.Pos)
+	}
+}

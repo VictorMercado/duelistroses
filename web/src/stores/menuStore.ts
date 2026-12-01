@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import type { DeckSummary } from '@/net/api';
 
 /** Which screen of the menu is showing while no duel is on. */
-export type MenuScreen = 'lobby' | 'decks' | 'maps' | 'admin' | 'profile';
+export type MenuScreen = 'lobby' | 'decks' | 'maps' | 'admin' | 'profile' | 'settings';
 /** The lobby's tab on phones and tablets, which show one of its panels at a time. */
 export type LobbyTab = 'start' | 'live' | 'friends';
 
@@ -31,6 +31,11 @@ export const useMenuStore = create<{
   /** The chosen deck's leader, standing in the middle of that board; null for none (a random deck). */
   backdropLeader: number | null;
   setBackdropLeader: (num: number | null) => void;
+  /** The chosen deck's cards, laid out face up around its leader; empty for none. */
+  backdropCards: number[];
+  /** Its fusion deck, in a row of its own along the board's far edge. */
+  backdropFusions: number[];
+  setBackdropCards: (cards: number[], fusions?: number[]) => void;
 }>()((set) => ({
   screen: 'lobby',
   setScreen: (screen) => set({ screen }),
@@ -49,4 +54,7 @@ export const useMenuStore = create<{
   setBackdrop: (backdrop) => set({ backdrop }),
   backdropLeader: null,
   setBackdropLeader: (backdropLeader) => set({ backdropLeader }),
+  backdropCards: [],
+  backdropFusions: [],
+  setBackdropCards: (backdropCards, backdropFusions = []) => set({ backdropCards, backdropFusions }),
 }));

@@ -95,6 +95,8 @@ type Config struct {
 	SourceURL string
 	// UploadDir keeps the card images administrators upload.
 	UploadDir string
+	// ImageDir keeps the card database's card images the library has shown.
+	ImageDir string
 }
 
 // Scout is the worker and its store.
@@ -237,7 +239,9 @@ type Status struct {
 	Counts     map[string]int `json:"counts"`
 	// Left is how many cards of the source list are not scouted yet (-1: the
 	// list was not read yet).
-	Left     int      `json:"left"`
+	Left int `json:"left"`
+	// Queued is how many cards wait in the standby queue.
+	Queued   int      `json:"queued"`
 	SpentUSD float64  `json:"spentUsd"`
 	Summons  []string `json:"summons"`
 }
@@ -251,6 +255,7 @@ func (s *Scout) Status() Status {
 	}
 	s.mu.Unlock()
 	st.Today = s.today()
+	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM card_scout_queue`).Scan(&st.Queued)
 	rows, err := s.DB.Query(`SELECT status, COUNT(*), COALESCE(SUM(cost_usd), 0) FROM card_suggestions GROUP BY status`)
 	if err == nil {
 		defer rows.Close()
@@ -327,31 +332,33 @@ func (s *Scout) scanNext(ctx context.Context, sourceID int, manual bool) error {
 		s.mu.Unlock()
 		return err
 	}
-	list, err := s.src.cards(ctx, "synchro")
-	if err != nil {
-		return fail(err)
-	}
-	seen, names := s.seen(), s.catalogNames()
+	// A card asked for by id, else the queue's oldest, else the next Synchro.
 	var card *SourceCard
-	for i := range list {
-		c := &list[i]
-		if sourceID != 0 {
-			if c.ID == sourceID {
+	note := ""
+	switch q := s.nextQueued(); {
+	case sourceID != 0:
+		c, err := s.lookup(ctx, sourceID)
+		if err != nil {
+			return fail(err)
+		}
+		card = c
+	case q != nil:
+		card, note = &q.Source, q.Note
+	default:
+		list, err := s.src.cards(ctx, "synchro")
+		if err != nil {
+			return fail(err)
+		}
+		seen, names := s.seen(), s.catalogNames()
+		for i := range list {
+			if c := &list[i]; !seen[c.ID] && !names[strings.ToLower(c.Name)] {
 				card = c
 				break
 			}
-			continue
 		}
-		if !seen[c.ID] && !names[strings.ToLower(c.Name)] {
-			card = c
-			break
+		if card == nil {
+			return nil // every card is scouted
 		}
-	}
-	if card == nil {
-		if sourceID != 0 {
-			return fail(fmt.Errorf("card %d is not in the card database's list", sourceID))
-		}
-		return nil // every card is scouted
 	}
 
 	s.mu.Lock()
@@ -368,8 +375,16 @@ func (s *Scout) scanNext(ctx context.Context, sourceID int, manual bool) error {
 	}()
 
 	feedback := s.takeFeedback(card.ID)
-	res, err := s.adapt(ctx, []anthropic.ContentBlockParamUnion{anthropic.NewTextBlock(describeSource(card, feedback))}, false)
-	options, note, cost := res.Options, res.Note, res.Cost
+	if note == "" {
+		note = s.queuedNote(card.ID)
+	}
+	if note != "" {
+		feedback = strings.TrimSpace(note + "\n" + feedback)
+	}
+	res, err := s.adapt(ctx, []anthropic.ContentBlockParamUnion{anthropic.NewTextBlock(describeSource(card, feedback))}, card)
+	note = ""
+	options, cost := res.Options, res.Cost
+	note = res.Note
 	status := StatusPending
 	if err != nil {
 		status, note = StatusFailed, err.Error()
@@ -386,14 +401,15 @@ func (s *Scout) scanNext(ctx context.Context, sourceID int, manual bool) error {
 	src, _ := json.Marshal(card)
 	opts, _ := json.Marshal(options)
 	_, err = s.DB.Exec(`INSERT INTO card_suggestions (source_id, name, summon, released, source, status, options, note, model, cost_usd, created_at)
-		VALUES (?, ?, 'synchro', ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (source_id) DO UPDATE SET status = excluded.status, options = excluded.options, note = excluded.note,
 			model = excluded.model, cost_usd = card_suggestions.cost_usd + excluded.cost_usd, created_at = excluded.created_at,
 			source = excluded.source, decided_at = '', decided_by = ''`,
-		card.ID, card.Name, card.Released, string(src), status, string(opts), note, s.model.ID, cost, db.Time(time.Now()))
+		card.ID, card.Name, summonOf(card), card.Released, string(src), status, string(opts), note, s.model.ID, cost, db.Time(time.Now()))
 	if err != nil {
 		return fail(fmt.Errorf("saving the suggestion for %s: %w", card.Name, err))
 	}
+	s.unqueue(card.ID)
 	return nil
 }
 

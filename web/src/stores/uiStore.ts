@@ -15,6 +15,12 @@ interface UIState {
   showTilePositions: boolean;
   showFPS: boolean;
   showCards: boolean;
+  /** The lobby's chosen deck laid out on the board behind the menu (off shows the bare field). */
+  showMenuDeck: boolean;
+  /** The table and its squares behind the menu (off leaves the deck's cards on their own). */
+  showMenuBoard: boolean;
+  setShowMenuBoard: (show: boolean) => void;
+  setShowMenuDeck: (show: boolean) => void;
   showPlayers: boolean;
   showSettings: boolean;
   showKeyBindings: boolean;
@@ -38,6 +44,13 @@ interface UIState {
   setArenaTurn: (quarters: number) => void;
   setArenaFlat: (on: boolean) => void;
   setArenaSeatControls: (on: boolean) => void;
+  /**
+   * Sandbox only: this screen shows the board as the arena display would
+   * (turned and tilted or flat as set above), and the d-pad follows the
+   * direction the server gives the seat being played, as a phone's would.
+   */
+  arenaTest: boolean;
+  setArenaTest: (on: boolean) => void;
 
   boardSize: number;
   tileArrangement: 'random' | 'player' | 'opponent';
@@ -80,6 +93,8 @@ export const useUIStore = create<UIState>()(persist((set) => ({
   hoveredTile: null,
   showKeyBindings: true,
   showCards: true,
+  showMenuDeck: true,
+  showMenuBoard: true,
   showPlayers: true,
   show3jsStats: false,
   // On by default for touch devices (phones and tablets run on battery).
@@ -90,6 +105,8 @@ export const useUIStore = create<UIState>()(persist((set) => ({
   setArenaTurn: (quarters) => set({ arenaTurn: ((quarters % 4) + 4) % 4 }),
   setArenaFlat: (on) => set({ arenaFlat: on }),
   setArenaSeatControls: (on) => set({ arenaSeatControls: on }),
+  arenaTest: false,
+  setArenaTest: (on) => set({ arenaTest: on }),
   boardSize: BOARD_SIZE,
   tileArrangement: 'random',
   showDevTools: false,
@@ -108,6 +125,8 @@ export const useUIStore = create<UIState>()(persist((set) => ({
   setShowSettings: (show) => set({ showSettings: show }),
   setShowKeyBindings: (show) => set({ showKeyBindings: show }),
   setShowCards: (show) => set({ showCards: show }),
+  setShowMenuDeck: (show) => set({ showMenuDeck: show }),
+  setShowMenuBoard: (show) => set({ showMenuBoard: show }),
   setShowPlayers: (show) => set({ showPlayers: show }),
   setShow3jsStats: (show) => set({ show3jsStats: show }),
   setLowPower: (on) => set({ lowPower: on }),
