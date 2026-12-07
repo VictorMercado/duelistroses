@@ -9,7 +9,6 @@ import { DEFAULT_KEYBINDINGS } from "@/const";
 import type { KeyBindings } from "@/types";
 import { BecomeDisplayButton } from "@/components/ui/ArenaDisplay";
 import { useMayDisplay } from "@/game/arenaDisplay";
-import MenuTabs from "@/components/ui/MenuTabs";
 
 type ControlPanelProps = MusicControls & {
   controlsRef: React.RefObject<any>;
@@ -330,10 +329,8 @@ export default function ControlPanel({
   if (page) {
     const card = "border border-white/15 bg-black/75 p-4 md:backdrop-blur";
     return (
-      <div className="absolute inset-0 z-40 overflow-y-auto overscroll-contain bg-black/60 p-3 pt-[max(3.5rem,calc(env(safe-area-inset-top)+3rem))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] font-mono text-white">
+      <div className="pointer-events-auto absolute inset-0 overflow-y-auto overscroll-contain bg-black/60 p-3 pt-(--menu-top) pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] font-mono text-white">
         <div className="mx-auto flex max-w-4xl flex-col gap-3">
-          {/* The menu's tab bar: here on phones and tablets, at the top centre on large screens. */}
-          <MenuTabs />
           <h1 className="text-2xl font-bold text-yellow-300">Settings</h1>
           <div className="grid items-start gap-3 md:grid-cols-2">
             <section className={card}>

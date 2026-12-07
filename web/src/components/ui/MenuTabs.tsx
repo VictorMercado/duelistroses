@@ -14,15 +14,16 @@ const SCREEN_TABS = [
 ] as const;
 
 /**
- * The menu's tab bar, on every menu screen.
+ * The menu's tab bar, drawn once by the menu's layout (App) above whichever
+ * page is open, in the same place on every page.
  *
  * Phones and tablets show one lobby panel at a time, so Start, Live and
  * Friends are the lobby's tabs there, then Decks, Maps and Settings (a
- * gear, to save room); `className` places that bar. Large screens show every
+ * gear, to save room). Large screens show every
  * lobby panel at once and get a bar of their own at the top centre: Start,
  * Profile, Decks, Maps and Settings.
  */
-export default function MenuTabs({ className = "" }: { className?: string; }) {
+export default function MenuTabs() {
   const screen = useMenuStore((s) => s.screen);
   const lobbyTab = useMenuStore((s) => s.lobbyTab);
   const profileName = useMenuStore((s) => s.profileName);
@@ -46,13 +47,13 @@ export default function MenuTabs({ className = "" }: { className?: string; }) {
 
   return (
     <>
-      <nav className={`pointer-events-auto flex h-9 gap-1 border border-white/20 bg-black/80 p-0.5 text-xs pointer-coarse:h-11 lg:hidden ${className}`} aria-label="Menu">
+      <nav className={`pointer-events-auto fixed left-[max(0.75rem,env(safe-area-inset-left))] right-[max(0.75rem,env(safe-area-inset-right))] top-(--hud-top) z-50 flex h-9 gap-1 border border-white/20 bg-black/80 p-0.5 text-xs pointer-coarse:h-11 lg:hidden`} aria-label="Menu">
         {LOBBY_TABS.map((t) => tab(screen === "lobby" && lobbyTab === t.id, t.label, () => showLobbyTab(t.id), t.id))}
         {signedIn && SCREEN_TABS.map((t) => tab(screen === t.screen, t.label, () => setScreen(t.screen), t.screen))}
         {tab(screen === "settings", "⚙️", () => setScreen("settings"), "settings", "Settings")}
       </nav>
       <nav
-        className="pointer-events-auto fixed left-1/2 top-(--hud-top) z-[70] flex h-10 -translate-x-1/2 gap-1 border border-white/20 bg-black/80 p-0.5 font-mono text-sm max-lg:hidden"
+        className="pointer-events-auto fixed left-1/2 top-(--hud-top) z-50 flex h-10 -translate-x-1/2 gap-1 border border-white/20 bg-black/80 p-0.5 font-mono text-sm max-lg:hidden"
         aria-label="Menu"
       >
         {tab(screen === "lobby", "Start", () => setScreen("lobby"), "start")}

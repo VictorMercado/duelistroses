@@ -8,6 +8,7 @@ import { selectRole, useGameStore } from "@/stores/gameStore";
 import GameBoard from "@/components/game/GameBoard";
 import FusionSequence, { FusionSkip } from "@/components/game/FusionSequence";
 import ControlPanel from "@/components/ui/ControlPanel";
+import MenuTabs from "@/components/ui/MenuTabs";
 import MusicToggle from "@/components/ui/MusicToggle";
 import FPSCounter from "@/components/ui/FPSCounter";
 import Hud from "@/components/ui/Hud";
@@ -22,10 +23,12 @@ import { startDisplaySync, useArenaView } from "@/game/arenaDisplay";
 import { bindRenderer } from "@/game/cardTextures";
 import ActivationFlash from "@/components/ui/ActivationFlash";
 import BeatBanner from "@/components/ui/BeatBanner";
+import BattleOverlay from "@/components/ui/BattleOverlay";
 import CardPreview from "@/components/ui/CardPreview";
 import { useMenuStore } from "@/stores/menuStore";
 import DestinyBanner from "@/components/ui/DestinyBanner";
 import RarityCelebration from "@/components/ui/RarityCelebration";
+import LifeGlow, { AtkDropFloat } from "@/components/ui/LifeGlow";
 import { ActionBar, AdminPanel, ThinkingPanel, ChoiceDialog, EventLog, FocusPortals, GameOver, GraveyardView, HandView, PausedOverlay, TilePreview, TurnRow } from "@/components/ui/GameOverlays";
 import { BaseHolographicMaterial } from "@/shaders/BaseHolographic";
 import { GodRaysMaterial } from "@/shaders/GodRays";
@@ -268,7 +271,7 @@ function Scene() {
   const lowPower = useUIStore((s) => s.lowPower);
 
   return (
-    <Canvas className="canvas" frameloop="demand" camera={{ fov: FOV }} dpr={lowPower ? [1, 1.5] : [1, 2]} onCreated={({ gl }) => { watchRenderer(gl.getContext(), gl.domElement); bindRenderer(gl); }}>
+    <Canvas className="canvas" frameloop={showStats ? "always" : "demand"} camera={{ fov: FOV, near: 0.2, far: 150 }} dpr={lowPower ? [1, 1.5] : [1, 2]} onCreated={({ gl }) => { watchRenderer(gl.getContext(), gl.domElement); bindRenderer(gl); }}>
       <color attach="background" args={["black"]} />
       <ambientLight intensity={5} />
       <Suspense fallback={null}>
@@ -278,6 +281,7 @@ function Scene() {
       <FusionSequence />
       <Camera />
       <RenderOnChange />
+      {/* The stats only measure frames that are drawn: while they show, the board draws every frame (and costs battery). */}
       {showStats && <Perf style={{ position: "absolute", top: 0, left: "30%", transform: "translateX(-50%)", width: "20rem" }} />}
     </Canvas>
   );
@@ -322,7 +326,17 @@ export default function App() {
         </div>
       )}
 
-      {status === "idle" && (menuScreen === "lobby" ? <Lobby /> : menuScreen === "admin" ? <AdminDashboard /> : menuScreen === "profile" ? <ProfilePage /> : menuScreen === "settings" ? <ControlPanel page controlsRef={{ current: null }} {...audio} /> : <Builder />)}
+      {status === "idle" && (menuScreen === "admin" ? <AdminDashboard /> : (
+        // One layout for the menu's pages: the tab bar stays put while the page
+        // under it changes, and every page starts below it (--menu-top). Its
+        // own stacking layer, so a page's dialogs (z-60 and up) cover the bar.
+        <div className="pointer-events-none absolute inset-0 z-40">
+          <MenuTabs />
+          {menuScreen === "lobby" ? <Lobby /> : menuScreen === "profile" ? <ProfilePage /> : menuScreen === "settings" ? <ControlPanel page controlsRef={{ current: null }} {...audio} /> : <Builder />}
+        </div>
+      ))}
+      {/* Our cards that reached a new rarity in the duel, celebrated on our return to the lobby. */}
+      {status === "idle" && menuScreen === "lobby" && <RarityCelebration />}
       {status !== "idle" && !inGame && !replaying && <WaitingRoom onLeave={leave} />}
 
       {inGame && role === "controller" && (
@@ -344,8 +358,11 @@ export default function App() {
           <FusionSkip />
           <DestinyBanner />
           <BeatBanner />
+          <BattleOverlay />
           <ActivationFlash />
-          <RarityCelebration />
+          <LifeGlow kind="heal" />
+          <LifeGlow kind="damage" />
+          <AtkDropFloat />
           <PausedOverlay />
           <GameOver onLeave={leave} />
           <DisplayBadge />
@@ -365,8 +382,11 @@ export default function App() {
           <GraveyardView />
           <DestinyBanner />
           <BeatBanner />
+          <BattleOverlay />
           <ActivationFlash />
-          <RarityCelebration />
+          <LifeGlow kind="heal" />
+          <LifeGlow kind="damage" />
+          <AtkDropFloat />
           <CardPreview />
           <TilePreview />
           {/* Read-only: Hand (tap a deck leader to pick whose), Inspect, Graveyard. */}
@@ -396,8 +416,11 @@ export default function App() {
           {!phoneTest && <GraveyardView />}
           <DestinyBanner />
           <BeatBanner />
+          <BattleOverlay />
           <ActivationFlash />
-          <RarityCelebration />
+          <LifeGlow kind="heal" />
+          <LifeGlow kind="damage" />
+          <AtkDropFloat />
           <PausedOverlay />
           <GameOver onLeave={leave} />
           <CardPreview />

@@ -81,3 +81,57 @@ func TestStatsAdd(t *testing.T) {
 		t.Fatalf("%+v", total)
 	}
 }
+
+// A direct attack lands on the leader's square, as a battle lands on the
+// defender's: the leader's terrain counts, not the one the attacker stands on.
+func TestDirectAttackUsesTheLeadersTerrain(t *testing.T) {
+	g := duel(t)
+	att := put(g, 3, 0, 0, 2, false) // Titan, rock: weak on toon, strong on wasteland
+	leader := g.Seats[1].Leader
+	g.Tiles[att.Pos] = TerrainToon
+	g.Tiles[leader] = TerrainNormal
+	must(t, g, 0, Action{Type: ActMove, CardID: att.ID, X: leader.X, Y: leader.Y})
+	if s := g.Seats[0].Stats; s.DamageDealt != 3000 {
+		t.Fatalf("from toon onto normal ground: %d damage, want 3000", s.DamageDealt)
+	}
+
+	g = duel(t)
+	att = put(g, 3, 0, 0, 2, false)
+	leader = g.Seats[1].Leader
+	g.Tiles[att.Pos] = TerrainNormal
+	g.Tiles[leader] = TerrainWasteland
+	must(t, g, 0, Action{Type: ActMove, CardID: att.ID, X: leader.X, Y: leader.Y})
+	if s := g.Seats[0].Stats; s.DamageDealt != 3000+TerrainSwing {
+		t.Fatalf("onto the leader's wasteland: %d damage, want %d", s.DamageDealt, 3000+TerrainSwing)
+	}
+}
+
+// A fusion lands face down, and only its owner is told what it became.
+func TestFusionLandsFaceDown(t *testing.T) {
+	g := duel(t)
+	put(g, 1, 0, 0, 0, false)
+	drake := put(g, 2, 0, 0, 1, false)
+	must(t, g, 0, Action{Type: ActMove, CardID: drake.ID, X: 0, Y: 0})
+	fused := g.Board[Pos{0, 0}]
+	if fused == nil || fused.Def.Num == 1 || fused.Def.Num == 2 {
+		t.Fatalf("no fusion: %+v", fused)
+	}
+	if !fused.FaceDown {
+		t.Fatal("a fusion should land face down")
+	}
+	var ev *Event
+	for i := range g.events {
+		if g.events[i].Type == "fusion" {
+			ev = &g.events[i]
+		}
+	}
+	if ev == nil {
+		t.Fatal("no fusion event")
+	}
+	if ev.ForViewer(0).Num == nil || ev.ForViewer(-2).Num == nil {
+		t.Fatal("the owner (and an administrator) should see what it became")
+	}
+	if ev.ForViewer(1).Num != nil {
+		t.Fatal("an opponent should not see what a face-down fusion became")
+	}
+}

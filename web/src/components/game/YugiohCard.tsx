@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useLayoutEffect, useState } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { Text } from "@react-three/drei";
-import { BufferGeometry, CanvasTexture, CircleGeometry, Group, DoubleSide, Mesh, MeshBasicMaterial, MeshStandardMaterial, Euler, PlaneGeometry, Quaternion, SRGBColorSpace, Vector3 } from "three";
+import { BufferGeometry, CanvasTexture, CircleGeometry, Group, DoubleSide, Mesh, MeshBasicMaterial, MeshStandardMaterial, Euler, Path, PlaneGeometry, Quaternion, Shape, ShapeGeometry, SRGBColorSpace, Vector3 } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { type Card, type Rarity } from "@/types";
 import { ASSET_URL, ULTIMATE_AURA } from "@/const"
@@ -160,8 +160,27 @@ const ATTRIBUTE_GEOMETRY = new PlaneGeometry(0.069, 0.069);
 const GLOW_GEOMETRY = new PlaneGeometry(1.5, 1.8);
 const ENEMY_GEOMETRY = new PlaneGeometry(0.85, 1.25);
 // The back is taller than the front, so the frame round it is too.
-const FRAME_UP_GEOMETRY = new PlaneGeometry(0.71, 1.01);
-const FRAME_DOWN_GEOMETRY = new PlaneGeometry(0.71, 1.09);
+// Cut out the interior so the frame never covers or Z-fights with the card face/back.
+function frameGeometry(outerW: number, outerH: number, innerW: number, innerH: number): ShapeGeometry {
+  const shape = new Shape();
+  shape.moveTo(-outerW / 2, -outerH / 2);
+  shape.lineTo(outerW / 2, -outerH / 2);
+  shape.lineTo(outerW / 2, outerH / 2);
+  shape.lineTo(-outerW / 2, outerH / 2);
+  shape.closePath();
+
+  const hole = new Path();
+  hole.moveTo(-innerW / 2, -innerH / 2);
+  hole.lineTo(-innerW / 2, innerH / 2);
+  hole.lineTo(innerW / 2, innerH / 2);
+  hole.lineTo(innerW / 2, -innerH / 2);
+  hole.closePath();
+  shape.holes.push(hole);
+  return new ShapeGeometry(shape);
+}
+
+const FRAME_UP_GEOMETRY = frameGeometry(0.71, 1.01, 0.66, 0.96);
+const FRAME_DOWN_GEOMETRY = frameGeometry(0.71, 1.09, 0.66, 1.04);
 
 // The level stars: a row of `level` stars in one mesh (one draw call, not one per star), made once per level.
 const STAR_SIZE = 0.04;
@@ -227,12 +246,20 @@ function cardBack(): MeshStandardMaterial {
   return backMaterial;
 }
 
-// The thin frame round a card, one material per colour.
+// The thin frame round a card, one material per colour. Pushed slightly back in
+// depth so it never Z-fights with the card face/back on mobile GPUs.
 const frameMaterials = new Map<string, MeshBasicMaterial>();
 function frameMaterial(color: string): MeshBasicMaterial {
   let material = frameMaterials.get(color);
   if (!material) {
-    material = new MeshBasicMaterial({ color, side: DoubleSide, toneMapped: false });
+    material = new MeshBasicMaterial({
+      color,
+      side: DoubleSide,
+      toneMapped: false,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
+    });
     frameMaterials.set(color, material);
   }
   return material;
@@ -276,8 +303,8 @@ function YugiohCard({ card, isSelected = false, isEnemy = false, frameColor, own
   const foil = FOIL[card.rarity] ?? FOIL.common;
   const shimmering = card.rarity !== 'common' && !lowPower;
 
-  const BASE_CARD_Z = 0.001;
-  const MID_CARD_Z = 0.002;
+  const BASE_CARD_Z = 0.004;
+  const MID_CARD_Z = 0.008;
 
   // The shimmer redraws the canvas on a shared, capped clock (see game/shimmer.ts).
   useEffect(() => (shimmering ? holdShimmer(invalidate) : undefined), [shimmering, invalidate]);

@@ -10,6 +10,8 @@ export const ASSET_URL = SERVER_URL + "/assets";
 export const PLAYER_BASE_Z = 0.1;
 
 /** Each seat's colour: its cursor, the badge on its cards, and the swatch by its name in the HUD. */
+/** A deck leader's rose, by team: red, then white. */
+export const ROSE_EMBLEMS = [ASSET_URL + "/textures/sm/Red_Rose_Emblem.webp", ASSET_URL + "/textures/sm/White_Rose_Emblem.webp"];
 export const SEAT_COLORS = ["#ff6b6b", "#74c0fc", "#ffd43b", "#b197fc"];
 export const BOARD_SIZE = 11;
 export const TILE_SIZE = 1;

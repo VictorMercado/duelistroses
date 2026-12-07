@@ -4,6 +4,7 @@ import { useInteraction } from '@/game/interaction';
 import { CROSS_STRIKES, VOIDS, session } from '@/net/session';
 import { useGameStore } from '@/stores/gameStore';
 import { director } from './director';
+import { terrainAt } from './terrain';
 import type { CardView, ChainStep, GameEvent, GameView } from '@/net/protocol';
 import type { CatalogCard } from '@/net/api';
 
@@ -51,13 +52,31 @@ const pick = (test: (c: CatalogCard) => boolean, fallback = 1) =>
 const sampleMonster = () => pick((c) => c.kind === 'monster' && (c.atk ?? 0) >= 1800 && c.frame !== 'fusion');
 const otherMonster = (not: number) => pick((c) => c.kind === 'monster' && c.num !== not && (c.atk ?? 0) >= 1000 && c.frame !== 'fusion');
 const sampleFusion = () => pick((c) => c.kind === 'monster' && c.frame === 'fusion', sampleMonster());
-const sampleSpell = () => pick((c) => c.kind === 'spell' && !!c.effect && !CROSS_STRIKES.has(c.effect.op) && !VOIDS.has(c.effect.op) && c.effect.op !== 'equip');
-const sampleTrap = () => pick((c) => c.kind === 'trap');
+const SPECIAL_SPELL_OPS = new Set(['destroySpellsCross', 'destroySpells', 'destroyWeakest', 'swords', 'spellbindExcept', 'spellbindType', 'spellbindStrongest', 'meteor', 'equip', 'terrain', 'burn', 'burnPerEnemy', 'heal', 'healTo', 'destroyType', 'control', 'controlStrongest', 'revive', 'reviveCard', 'draw', 'teleportLeader', 'boost', 'boostOwnDef', 'halveLP']);
+const SPECIAL_TRAP_OPS = new Set(['trapMirrorForce', 'trapWeaken', 'trapRuin', 'trapBind', 'trapDestroy', 'trapNegate']);
+const sampleSpell = () => pick((c) => c.kind === 'spell' && !!c.effect && !CROSS_STRIKES.has(c.effect.op) && !VOIDS.has(c.effect.op) && !SPECIAL_SPELL_OPS.has(c.effect.op));
+const sampleTrap = () => pick((c) => c.kind === 'trap' && !SPECIAL_TRAP_OPS.has(c.effect?.op ?? ''), 800);
 const sampleEquip = () => pick((c) => c.effect?.op === 'equip', sampleSpell());
 const darkHole = () => pick((c) => VOIDS.has(c.effect?.op ?? ''));
+const meteorCrush = () => pick((c) => c.effect?.op === 'meteor');
 const raigeki = () => (catalogCard(700) ? 700 : pick((c) => CROSS_STRIKES.has(c.effect?.op ?? '')));
+const featherDuster = () => (catalogCard(702) ? 702 : pick((c) => c.effect?.op === 'destroySpellsCross'));
+const swordsOfLight = () => (catalogCard(715) ? 715 : pick((c) => c.effect?.op === 'swords'));
+const heavyStorm = () => (catalogCard(701) ? 701 : pick((c) => c.effect?.op === 'destroySpells'));
+const widespreadRuin = () => (catalogCard(812) ? 812 : pick((c) => c.effect?.op === 'trapRuin'));
+const fissureSpell = () => (catalogCard(726) ? 726 : pick((c) => c.effect?.op === 'destroyWeakest'));
+const ofOp = (op: string) => pick((c) => c.effect?.op === op, sampleSpell());
+const burnSpell = () => ofOp('burn');
+const healSpell = () => ofOp('heal');
+const typePurge = () => ofOp('destroyType');
+const controlSpell = () => ofOp('controlStrongest');
+const negateTrap = () => pick((c) => c.effect?.op === 'trapNegate', sampleTrap());
+const catchTrap = () => pick((c) => c.effect?.op === 'trapDestroy', sampleTrap());
+const spellbindingCircle = () => (catalogCard(801) ? 801 : pick((c) => c.effect?.op === 'trapBind'));
 
+const fieldSpell = (not?: string) => pick((c) => c.effect?.op === 'terrain' && !!c.effect.terrain && c.effect.terrain !== not, sampleSpell());
 const mirrorForce = () => pick((c) => c.effect?.op === 'trapMirrorForce', sampleTrap());
+const mirrorWall = () => pick((c) => c.effect?.op === 'trapWeaken', sampleTrap());
 const sampleRitual = () => pick((c) => c.kind === 'ritual', sampleSpell());
 const sampleRitualMonster = () => pick((c) => c.kind === 'monster' && c.frame === 'ritual', sampleMonster());
 
@@ -177,7 +196,7 @@ export const ANIMATIONS: AnimationPreview[] = [
   },
   {
     id: 'destroyed', label: 'Destroyed: torn apart',
-    note: 'The card slams down, spins up, and rips apart pixel by pixel. Played for a card played onto a full field.',
+    note: 'The card slams down, spins up, and rips apart pixel by pixel. Played for every card the server marks destroyed: battle, spells, traps, monster effects, crush terrain, a full field (see game/destruction).',
     beats: (ctx) => {
       const num = ctx.target && ctx.target.num >= 0 ? ctx.target.num : sampleMonster();
       return [{
@@ -189,7 +208,7 @@ export const ANIMATIONS: AnimationPreview[] = [
   },
   {
     id: 'raigeki', label: 'Raigeki: lightning',
-    note: 'Lightning strikes down every square of the row and column, outwards from the square. Monsters on those lines are struck and burn out; with none there, two stand-ins take the hits.',
+    note: 'Lightning strikes down every square of the row and column, outwards from the square. Monsters on those lines stand until their bolt strikes, then are destroyed; with none there, two stand-ins take the hits.',
     beats: (ctx) => {
       const { view, cursor, me } = ctx;
       const half = Math.floor(view.size / 2);
@@ -205,8 +224,361 @@ export const ANIMATIONS: AnimationPreview[] = [
     },
   },
   {
+    id: 'featherduster', label: "Harpie's Feather Duster: feather storm",
+    note: 'A swirling gale and fluttering Harpie feathers sweep down every square of the row and column, outwards from the spell. Spells and traps on those lines stand until the gust reaches them, then are destroyed; with none there, two stand-ins take the hits.',
+    beats: (ctx) => {
+      const { view, cursor, me } = ctx;
+      const half = Math.floor(view.size / 2);
+      const struck = view.cards.filter((c) => (c.x === cursor.x || c.y === cursor.y) && c.num >= 0 && !isMonster(c.num));
+      const spellId = nextId();
+      const events: GameEvent[] = [ev({ type: 'spell', seat: me, cardId: spellId, num: featherDuster(), ...cursor, text: "Harpie's Feather Duster" })];
+      if (struck.length) {
+        for (const c of struck) events.push(ev({ type: 'destroyed', seat: c.owner, cardId: c.id, num: c.num, x: c.x, y: c.y, text: 'spell' }));
+      } else {
+        const along = [
+          { x: cursor.x, y: cursor.y + 2 > half ? cursor.y - 2 : cursor.y + 2 },
+          { x: cursor.x + 2 > half ? cursor.x - 2 : cursor.x + 2, y: cursor.y },
+        ];
+        along.forEach((p, i) => events.push(ev({
+          type: 'destroyed', seat: ctx.foe, cardId: nextId(), num: i ? sampleTrap() : sampleSpell(), ...p, text: 'spell',
+        })));
+      }
+      return [{ view: without(view, ...struck.map((c) => c.id)), events, wait: 3100 }];
+    },
+  },
+  {
+    id: 'swordsoflight', label: 'Swords of Revealing Light: sealing blades',
+    note: 'Hidden enemy cards flip face-up as trios of radiant golden-white light swords descend from above onto every enemy monster, locking into glowing hilt rings and vertical shafts of light.',
+    beats: (ctx) => {
+      const { view, cursor, me, foe } = ctx;
+      const num = swordsOfLight();
+      let foes = view.cards.filter((c) => c.owner !== me);
+      let base = view;
+      if (!foes.some((c) => c.num >= 0 && isMonster(c.num))) {
+        let mNum = sampleMonster();
+        const standIns = emptyNear(view, { x: 0, y: 0 }, 3).map((p, i) => {
+          const card = fakeCard(mNum, foe, p, i === 0);
+          mNum = otherMonster(mNum);
+          return card;
+        });
+        base = standIns.reduce(withCard, view);
+        foes = standIns;
+      }
+      const afterCards = base.cards.map((c) => {
+        if (c.owner === me) return c;
+        const isMon = c.num >= 0 && isMonster(c.num);
+        return { ...c, faceDown: false, spellbound: isMon ? 3 : c.spellbound };
+      });
+      const events: GameEvent[] = [named(ev({ type: 'spell', seat: me, cardId: nextId(), num, ...cursor }))];
+      for (const c of foes) {
+        if (c.faceDown) events.push(ev({ type: 'reveal', seat: c.owner, cardId: c.id, num: c.num, x: c.x, y: c.y }));
+        if (c.num >= 0 && isMonster(c.num)) {
+          events.push(ev({ type: 'spellbound', seat: c.owner, cardId: c.id, x: c.x, y: c.y, amount: 3 }));
+        }
+      }
+      return [
+        { view: base, wait: 180 },
+        { view: { ...base, cards: afterCards }, events, wait: 3400 },
+      ];
+    },
+  },
+  {
+    id: 'heavystorm', label: 'Heavy Storm: cyclone tempest',
+    note: 'Dark slate storm clouds and diagonal cyclone gusts sweep across the entire board as expanding wind rings blast and tear apart every spell and trap in radial wave order.',
+    beats: (ctx) => {
+      const { view, cursor, me, foe } = ctx;
+      const num = heavyStorm();
+      const spellId = nextId();
+      const existing = view.cards.filter((c) => c.num >= 0 && !isMonster(c.num));
+      const events: GameEvent[] = [named(ev({ type: 'spell', seat: me, cardId: spellId, num, ...cursor }))];
+      if (existing.length) {
+        for (const c of existing) events.push(ev({ type: 'destroyed', seat: c.owner, cardId: c.id, num: c.num, x: c.x, y: c.y, text: 'spell' }));
+      } else {
+        emptyNear(view, cursor, 4).filter((_, i) => i !== 0).slice(0, 3).forEach((p, i) => {
+          events.push(ev({ type: 'destroyed', seat: i % 2 ? foe : me, cardId: nextId(), num: i % 2 ? sampleTrap() : sampleSpell(), ...p, text: 'spell' }));
+        });
+      }
+      return [{ view: without(view, ...existing.map((c) => c.id)), events, wait: 3500 }];
+    },
+  },
+  {
+    id: 'widespreadruin', label: 'Widespread Ruin: 3×3 fire blast',
+    note: 'A red/amber hazard rune perimeter flashes around the 3×3 zone, followed by a booming crimson shockwave and erupting PS2 fire plumes across all nine squares, tearing apart every caught card.',
+    beats: (ctx) => {
+      const { view, cursor, me, foe } = ctx;
+      const trap = widespreadRuin();
+      const trapId = nextId();
+      const caught = view.cards.filter(
+        (c) => (c.x !== cursor.x || c.y !== cursor.y) && Math.max(Math.abs(c.x - cursor.x), Math.abs(c.y - cursor.y)) <= 1,
+      );
+      const events: GameEvent[] = [named(ev({ type: 'trap', seat: me, cardId: trapId, num: trap, ...cursor }))];
+      if (caught.length) {
+        for (const c of caught) events.push(ev({ type: 'destroyed', seat: c.owner, cardId: c.id, num: c.num, x: c.x, y: c.y, text: 'trap' }));
+      } else {
+        const half = Math.floor(view.size / 2);
+        const spots = [
+          { x: Math.min(half, cursor.x + 1), y: cursor.y },
+          { x: cursor.x, y: Math.max(-half, cursor.y - 1) },
+        ].filter((p) => p.x !== cursor.x || p.y !== cursor.y);
+        spots.forEach((p, i) => {
+          events.push(ev({ type: 'destroyed', seat: foe, cardId: nextId(), num: i ? otherMonster(sampleMonster()) : sampleMonster(), ...p, text: 'trap' }));
+        });
+      }
+      events.push(ev({ type: 'destroyed', seat: me, cardId: trapId, num: trap, ...cursor, text: 'used' }));
+      return [{ view: without(view, ctx.target?.id, ...caught.map((c) => c.id)), events, wait: 3600 }];
+    },
+  },
+  {
+    id: 'fireball', label: 'Burn spell: fireball',
+    note: "A fireball leaps from the spell's square in an arc, trailing embers, and bursts on the enemy deck leader. The leader's flash, reel, the red glow and the LP number all wait for the burst.",
+    beats: (ctx) => {
+      const num = burnSpell();
+      const cast = named(ev({ type: 'spell', seat: ctx.me, cardId: nextId(), num, ...ctx.cursor }));
+      return [{ events: [cast, ev({ type: 'damage', seat: ctx.foe, ...leaderOf(ctx.view, ctx.foe), amount: 500, text: cast.text })], wait: 2400 }];
+    },
+  },
+  {
+    id: 'healinglight', label: 'Recovery spell: healing light',
+    note: "A ring opens on your deck leader's square and a column of green-gold light rises, with motes spiralling up it. Played for every LP recovery: spells and monster abilities.",
+    beats: (ctx) => [{
+      events: [
+        named(ev({ type: 'spell', seat: ctx.me, cardId: nextId(), num: healSpell(), ...ctx.cursor })),
+        ev({ type: 'heal', seat: ctx.me, ...leaderOf(ctx.view, ctx.me), amount: 1000 }),
+      ],
+      wait: 2600,
+    }],
+  },
+  {
+    id: 'typepurge', label: 'Type elimination: beams of judgement',
+    note: "A violet rune seal turns on the spell's square, then a beam drives down on every monster of the type, nearest first, each in its own rune circle. A monster stands until its beam lands. With none on the field, three stand-ins take the beams.",
+    beats: (ctx) => {
+      const { view, cursor, me, foe } = ctx;
+      const monsters = view.cards.filter((c) => c.num >= 0 && isMonster(c.num) && (c.x !== cursor.x || c.y !== cursor.y)).slice(0, 4);
+      const spots = monsters.length ? [] : emptyNear(view, cursor, 4).slice(1);
+      const standIns = spots.map((p, i) => fakeCard(i % 2 ? otherMonster(sampleMonster()) : sampleMonster(), foe, p));
+      const before = standIns.reduce(withCard, view);
+      const doomed = [...monsters, ...standIns];
+      const events: GameEvent[] = [named(ev({ type: 'spell', seat: me, cardId: nextId(), num: typePurge(), ...cursor }))];
+      for (const c of doomed) events.push(ev({ type: 'destroyed', seat: c.owner, cardId: c.id, num: c.num, x: c.x, y: c.y, text: 'spell' }));
+      return [
+        { view: before, wait: standIns.length ? 220 : 60 },
+        { view: without(before, ...doomed.map((c) => c.id)), events, wait: 3600 },
+      ];
+    },
+  },
+  {
+    id: 'trapjaws', label: 'Bear Trap: steel jaws',
+    note: 'A monster steps next to a hidden trap: two toothed steel jaws flip up out of its square, wind back, and snap shut with a flash and sparks. The monster stands until they bite.',
+    beats: (ctx) => {
+      const { view, cursor, me, foe } = ctx;
+      const mover = ctx.target && ctx.target.num >= 0 && isMonster(ctx.target.num) ? ctx.target : fakeCard(sampleMonster(), foe, cursor);
+      const trapAt = emptyNear(view, cursor, 2)[0] ?? { x: 0, y: 0 };
+      const trap = catchTrap();
+      const trapId = nextId();
+      const before = withCard(view, mover);
+      return [
+        { view: before, wait: ctx.target ? 60 : 220 },
+        {
+          view: without(before, mover.id),
+          events: [
+            named(ev({ type: 'trap', seat: me, cardId: trapId, num: trap, ...trapAt })),
+            ev({ type: 'destroyed', seat: mover.owner, cardId: mover.id, num: mover.num, x: mover.x, y: mover.y, text: 'trap' }),
+            ev({ type: 'destroyed', seat: me, cardId: trapId, num: trap, ...trapAt, text: 'used' }),
+          ],
+          wait: 2600,
+        },
+      ];
+    },
+  },
+  {
+    id: 'mindcontrol', label: 'Change of Heart: mind control',
+    note: "A stream of rose-pink light arcs from your deck leader to the monster, rings coil in round it, and it pulses as it changes sides. Plays on the card under the cursor, or a stand-in enemy monster.",
+    beats: (ctx) => {
+      const { view, cursor, me, foe } = ctx;
+      const target = ctx.target && ctx.target.num >= 0 && isMonster(ctx.target.num) ? ctx.target : fakeCard(sampleMonster(), foe, cursor);
+      const before = withCard(view, target);
+      return [
+        { view: before, wait: ctx.target ? 60 : 220 },
+        {
+          view: changed(before, target.id, { owner: me }),
+          events: [
+            named(ev({ type: 'spell', seat: me, cardId: nextId(), num: controlSpell(), ...emptyNear(view, leaderOf(view, me), 1)[0] ?? cursor })),
+            ev({ type: 'control', seat: me, cardId: target.id, x: target.x, y: target.y }),
+          ],
+          wait: 2600,
+        },
+      ];
+    },
+  },
+  {
+    id: 'revival', label: 'Monster Reborn: grave light',
+    note: 'A pale grave-light circle tears open on the square, a spectral column rises, and souls drift up as the card comes back. Played for every revived card: spells, Call of the Haunted, reviving abilities.',
+    beats: (ctx) => {
+      const { view, cursor, me } = ctx;
+      const spot = ctx.target ? emptyNear(view, cursor, 1)[0] ?? cursor : cursor;
+      const card = fakeCard(sampleMonster(), me, spot);
+      return [{
+        view: withCard(view, card),
+        events: [
+          named(ev({ type: 'spell', seat: me, cardId: nextId(), num: ofOp('revive'), ...spot })),
+          ev({ type: 'summon', seat: me, cardId: card.id, num: card.num, ...spot, text: 'revived' }),
+        ],
+        wait: 2200,
+      }];
+    },
+  },
+  {
+    id: 'potofgreed', label: 'Pot of Greed: cards drawn',
+    note: "A golden burst on the spell's square, and a card for every draw springs up spinning, hangs a moment, then flies to your deck leader and into the hand.",
+    beats: (ctx) => {
+      const leader = leaderOf(ctx.view, ctx.me);
+      return [{
+        events: [
+          named(ev({ type: 'spell', seat: ctx.me, cardId: nextId(), num: ofOp('draw'), ...ctx.cursor })),
+          ev({ type: 'draw', seat: ctx.me, cardId: nextId(), ...leader }),
+          ev({ type: 'draw', seat: ctx.me, cardId: nextId(), ...leader }),
+        ],
+        wait: 2400,
+      }];
+    },
+  },
+  {
+    id: 'negate', label: 'Negate Attack: barrier',
+    note: 'A trap stops an attack dead: a dome of hexagonal light slams down over the attacker, rings and ripples, then breaks into shards. Plays on the monster under the cursor, or a stand-in.',
+    beats: (ctx) => {
+      const { view, cursor, me, foe } = ctx;
+      const attacker = ctx.target && ctx.target.num >= 0 && isMonster(ctx.target.num) ? ctx.target : fakeCard(sampleMonster(), foe, cursor);
+      const trapAt = emptyNear(view, cursor, 1)[0] ?? { x: 0, y: 0 };
+      const trap = negateTrap();
+      const trapId = nextId();
+      const before = withCard(view, attacker);
+      return [
+        { view: before, wait: ctx.target ? 60 : 220 },
+        {
+          events: [
+            named(ev({ type: 'trap', seat: me, cardId: trapId, num: trap, ...trapAt })),
+            ev({ type: 'negate', seat: attacker.owner, cardId: attacker.id, num: attacker.num, x: attacker.x, y: attacker.y, text: catalogCard(trap)?.name }),
+            ev({ type: 'destroyed', seat: me, cardId: trapId, num: trap, ...trapAt, text: 'used' }),
+          ],
+          wait: 2200,
+        },
+      ];
+    },
+  },
+  {
+    id: 'dimensionhole', label: 'Dimensionhole: leader teleport',
+    note: 'A violet vortex swirls open under your deck leader and swallows it as it glides off; another opens on the square the spell was cast on and the leader comes out of it.',
+    beats: (ctx) => {
+      const { view, cursor, me } = ctx;
+      const to = view.cards.some((c) => c.x === cursor.x && c.y === cursor.y) ? emptyNear(view, cursor, 1)[0] ?? cursor : cursor;
+      const moved: GameView = { ...view, seats: view.seats.map((s) => (s.index === me ? { ...s, leaderX: to.x, leaderY: to.y } : s)) };
+      return [{
+        view: moved,
+        events: [
+          named(ev({ type: 'spell', seat: me, cardId: nextId(), num: ofOp('teleportLeader'), ...to })),
+          ev({ type: 'leader', seat: me, ...to }),
+        ],
+        wait: 2400,
+      }];
+    },
+  },
+  {
+    id: 'powersurge', label: 'Limiter Removal: power surge',
+    note: 'A gold ring bursts under every monster the spell powers up, light streaks flare round it and chevrons climb through it. Then the same turned into a loss by a Reverse Trap: red, the chevrons sinking.',
+    beats: (ctx) => {
+      const { view, cursor, me } = ctx;
+      const mine = view.cards.filter((c) => c.owner === me && c.num >= 0 && isMonster(c.num)).slice(0, 4);
+      const standIns = mine.length ? [] : emptyNear(view, cursor, 3).map((p, i) => fakeCard(i % 2 ? otherMonster(sampleMonster()) : sampleMonster(), me, p));
+      const before = standIns.reduce(withCard, view);
+      const powered = [...mine, ...standIns];
+      const spell = ofOp('boost');
+      const name = catalogCard(spell)?.name;
+      const surge = (amount: number) => powered.map((c) => ev({ type: 'boost', seat: c.owner, cardId: c.id, num: c.num, x: c.x, y: c.y, amount, text: name }));
+      return [
+        { view: before, events: [named(ev({ type: 'spell', seat: me, cardId: nextId(), num: spell, ...cursor })), ...surge(500)], wait: 2000 },
+        { events: surge(-500), wait: 1800 },
+      ];
+    },
+  },
+  {
+    id: 'fissure', label: 'Fissure: seismic chasm',
+    note: 'Cracked stone shudders and tears open into a jagged magma-and-violet chasm beneath the weakest face-up monster on the field, holding it until the fault splits wide open.',
+    beats: (ctx) => {
+      const { view, cursor, me, foe } = ctx;
+      const num = fissureSpell();
+      const faceUpMonsters = view.cards.filter((c) => !c.faceDown && c.num >= 0 && isMonster(c.num));
+      const weakest = faceUpMonsters.sort((a, b) => a.atk - b.atk)[0];
+      const standIn = weakest ?? fakeCard(sampleMonster(), foe, emptyNear(view, cursor, 2)[1] ?? { x: 0, y: 0 });
+      const before = weakest ? view : withCard(view, standIn);
+      const spellId = nextId();
+      return [
+        { view: before, wait: weakest ? 60 : 220 },
+        {
+          view: without(before, standIn.id),
+          events: [
+            named(ev({ type: 'spell', seat: me, cardId: spellId, num, ...cursor })),
+            ev({ type: 'destroyed', seat: standIn.owner, cardId: standIn.id, num: standIn.num, x: standIn.x, y: standIn.y, text: 'spell' }),
+          ],
+          wait: 3500,
+        },
+      ];
+    },
+  },
+  {
+    id: 'spellbinding', label: 'Spellbinding Circle: arcane seal',
+    note: 'Concentric glowing magenta/violet arcane hexagram rings slam down onto the bound monster with six constricting chain pillars, synced with paralyzepotion.wav + effect.wav.',
+    beats: (ctx) => {
+      const { view, cursor, me, foe } = ctx;
+      const trap = spellbindingCircle();
+      const trapId = nextId();
+      const victim = view.cards.find((c) => c.owner !== me && c.num >= 0 && isMonster(c.num))
+        ?? fakeCard(sampleMonster(), foe, emptyNear(view, cursor, 1)[0] ?? { x: cursor.x, y: cursor.y });
+      const before = withCard(view, { ...victim, faceDown: false });
+      const after = changed(before, victim.id, { spellbound: 3, atk: Math.max(0, victim.atk - 600), def: Math.max(0, victim.def - 600) });
+      return [
+        { view: before, wait: 160 },
+        {
+          view: after,
+          events: [
+            named(ev({ type: 'trap', seat: me, cardId: trapId, num: trap, ...cursor })),
+            ev({ type: 'spellbound', seat: victim.owner, cardId: victim.id, x: victim.x, y: victim.y, amount: 3 }),
+            ev({ type: 'destroyed', seat: me, cardId: trapId, num: trap, ...cursor, text: 'used' }),
+          ],
+          wait: 3100,
+        },
+      ];
+    },
+  },
+  {
+    id: 'meteor', label: 'Fairy Meteor Crush: meteor shower',
+    note: 'Meteors streak in at a slant and slam into ten random squares, one after another. Monsters on a struck square stand until their meteor lands, then are destroyed; empty squares still take the hit. With no monsters on the field, two stand-ins are struck.',
+    beats: (ctx) => {
+      const { view, cursor, me } = ctx;
+      const half = Math.floor(view.size / 2);
+      const all: Pos[] = [];
+      for (let x = -half; x <= half; x++) for (let y = -half; y <= half; y++) all.push({ x, y });
+      for (let i = all.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [all[i], all[j]] = [all[j], all[i]]; }
+      const monsters = view.cards.filter((c) => c.num >= 0 && isMonster(c.num));
+      // Make sure some monsters are under the shower when there are any.
+      const squares = [...monsters.slice(0, 3).map((c) => ({ x: c.x, y: c.y })), ...all].filter((p, i, list) => list.findIndex((q) => q.x === p.x && q.y === p.y) === i).slice(0, 10);
+      for (let i = squares.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [squares[i], squares[j]] = [squares[j], squares[i]]; }
+      const cardId = nextId();
+      const events: GameEvent[] = [named(ev({ type: 'spell', seat: me, cardId, num: meteorCrush(), ...cursor }))];
+      const struck = monsters.filter((c) => squares.some((p) => p.x === c.x && p.y === c.y));
+      for (const p of squares) {
+        events.push(ev({ type: 'meteor', seat: me, cardId, ...p }));
+        const c = struck.find((m) => m.x === p.x && m.y === p.y);
+        if (c) events.push(ev({ type: 'destroyed', seat: c.owner, cardId: c.id, num: c.num, x: c.x, y: c.y, text: 'spell' }));
+      }
+      if (!struck.length) {
+        squares.slice(0, 2).forEach((p, i) => events.push(ev({ type: 'destroyed', seat: ctx.foe, cardId: nextId(), num: i ? otherMonster(sampleMonster()) : sampleMonster(), ...p, text: 'spell' })));
+      }
+      return [{ view: without(view, ...struck.map((c) => c.id)), events, wait: 3600 }];
+    },
+  },
+  {
     id: 'darkhole', label: 'Dark Hole: black hole',
-    note: 'A black hole opens in the middle of the board; every card on the field is torn up, whirls round the centre and is swallowed, then the hole snaps shut in a shockwave. With the field empty, stand-ins are swallowed.',
+    note: 'A black hole opens in the middle of the board; every card on the field is torn up, whirls round the centre and is swallowed (that is its destruction: no tear after), then the hole snaps shut in a shockwave. With the field empty, stand-ins are swallowed.',
     beats: (ctx) => {
       const { view, cursor, me } = ctx;
       const taken = view.cards.filter((c) => c.num >= 0 || c.faceDown);
@@ -221,6 +593,27 @@ export const ANIMATIONS: AnimationPreview[] = [
         });
       }
       return [{ view: without(view, ...taken.map((c) => c.id)), events, wait: 3400 }];
+    },
+  },
+  {
+    id: 'field', label: 'Field spell: terrain shift',
+    note: 'A field spell reshapes the ground around the square: the old squares drop down through the board one after another, outwards from the spell, and the new terrain rises up out of each hole into place. Each play picks a terrain other than the one on the square.',
+    beats: (ctx) => {
+      const { view, cursor, me } = ctx;
+      const num = fieldSpell(terrainAt(view, cursor.x, cursor.y));
+      const effect = catalogCard(num)?.effect;
+      const terrain = effect?.terrain ?? 'forest';
+      const radius = effect?.radius ?? 2;
+      const half = Math.floor(view.size / 2);
+      const leaders = new Set(view.seats.map((s) => `${s.leaderX},${s.leaderY}`));
+      const tiles = view.tiles.map((t, i) => {
+        const x = (i % view.size) - half, y = Math.floor(i / view.size) - half;
+        return Math.abs(x - cursor.x) + Math.abs(y - cursor.y) <= radius && !leaders.has(`${x},${y}`) ? terrain : t;
+      });
+      return [{ view: { ...view, tiles }, events: [
+        named(ev({ type: 'spell', seat: me, cardId: nextId(), num, ...cursor })),
+        ev({ type: 'terrain', seat: me, ...cursor, text: terrain, amount: radius }),
+      ], wait: 2600 }];
     },
   },
   {
@@ -243,11 +636,11 @@ export const ANIMATIONS: AnimationPreview[] = [
   },
   {
     id: 'mirrorforce', label: 'Mirror Force: wind slash',
-    note: 'The trap springs on an attack: its square flashes like a mirror, and a curved blade of wind flies at each of the attacker\'s face-up monsters in attack position, nearest first, cutting a cross through it before it breaks apart. Then the destroyed cards are heard and shown. With no such enemy monsters, three stand-ins take the blades.',
+    note: 'The trap springs on an attack: its square flashes like a mirror, and a curved blade of wind flies at each enemy monster in attack position, face down or not, nearest first, cutting a cross through it as it is destroyed. Then the destroyed cards are shown. With no such enemy monsters, three stand-ins take the blades.',
     beats: (ctx) => {
       const { view, cursor, me, foe } = ctx;
       const trap = mirrorForce();
-      const hit = view.cards.filter((c) => c.owner === foe && !c.faceDown && !c.defense && c.num >= 0 && isMonster(c.num));
+      const hit = view.cards.filter((c) => c.owner !== me && !c.defense && c.num >= 0 && isMonster(c.num));
       const events: GameEvent[] = [named(ev({ type: 'trap', seat: me, cardId: nextId(), num: trap, ...cursor }))];
       if (hit.length) {
         for (const c of hit) events.push(ev({ type: 'destroyed', seat: c.owner, cardId: c.id, num: c.num, x: c.x, y: c.y, text: 'trap' }));
@@ -260,6 +653,22 @@ export const ANIMATIONS: AnimationPreview[] = [
       }
       events.push(ev({ type: 'destroyed', seat: me, cardId: events[0].cardId, num: trap, ...cursor, text: 'used' }));
       return [{ view: without(view, ctx.target?.id, ...hit.map((c) => c.id)), events, wait: 3500 }];
+    },
+  },
+  {
+    id: 'mirrorwall', label: 'Mirror Wall: wind slash & ATK drop',
+    note: 'The trap springs on an attack: its square flashes like a mirror, a wind blade slashes the attacking monster with hurt.wav, and the halved ATK loss floats in red without a screen aura.',
+    beats: (ctx) => {
+      const { view, cursor, me, foe } = ctx;
+      const trap = mirrorWall();
+      const attacker = view.cards.find((c) => c.owner !== me && c.num >= 0 && isMonster(c.num))
+        ?? fakeCard(sampleMonster(), foe, emptyNear(view, cursor, 1)[0] ?? { x: cursor.x, y: cursor.y + 1 });
+      const drop = Math.max(500, Math.floor(attacker.atk / 2));
+      const events: GameEvent[] = [
+        named(ev({ type: 'trap', seat: me, cardId: nextId(), num: trap, ...cursor })),
+        ev({ type: 'weaken', seat: attacker.owner, cardId: attacker.id, num: attacker.num, x: attacker.x, y: attacker.y, amount: drop, text: catalogCard(trap)?.name ?? 'Mirror Wall' }),
+      ];
+      return [{ view, events, wait: 3400 }];
     },
   },
   {
@@ -349,8 +758,32 @@ export const ANIMATIONS: AnimationPreview[] = [
     },
   },
   {
+    id: 'battle', label: 'Attack: wind slash',
+    note: 'A monster attacks another: a blade of wind flies from the attacker and cuts a cross through the monster it attacks, with hurt.wav as it lands; the beaten monster is then destroyed (destroyed.wav as it starts to go). This one plays twice: the attacker wins, then the attacker loses and the blade flies back at it.',
+    beats: (ctx) => {
+      const { view, cursor, me, foe } = ctx;
+      const [near, far] = emptyNear(view, cursor, 2);
+      // Each fight: the two monsters face each other a moment, then the attack.
+      const fight = (winner: 'attacker' | 'defender'): Beat[] => {
+        const attacker = fakeCard(sampleMonster(), me, near ?? cursor);
+        const defender = fakeCard(otherMonster(attacker.num), foe, far ?? cursor);
+        const loser = winner === 'attacker' ? defender : attacker;
+        const facing = withCard(withCard(view, attacker), defender);
+        return [{ view: facing, wait: 500 }, {
+          view: without(facing, loser.id),
+          events: [
+            ev({ type: 'attack', seat: me, cardId: attacker.id, num: attacker.num, x: defender.x, y: defender.y, target: defender.id, amount: attacker.atk }),
+            ev({ type: 'destroyed', seat: loser.owner, cardId: loser.id, num: loser.num, x: loser.x, y: loser.y, text: 'battle' }),
+          ],
+          wait: 2800,
+        }];
+      };
+      return [...fight('attacker'), ...fight('defender')];
+    },
+  },
+  {
     id: 'direct', label: 'Direct attack',
-    note: 'A streak from the monster to the enemy deck leader, which flashes red and shakes, and the LP lost rises off it.',
+    note: 'A blade of wind flies from the monster and cuts a cross through the enemy deck leader, with hurt.wav as it lands; the leader flashes red and shakes. The LP lost is told by the battle overlay alone: no screen aura, no number on the board.',
     beats: (ctx) => {
       const attacker = ctx.target && ctx.target.num >= 0 && isMonster(ctx.target.num) ? ctx.target : fakeCard(sampleMonster(), ctx.me, ctx.cursor);
       const leader = leaderOf(ctx.view, ctx.foe);
@@ -377,6 +810,11 @@ export const ANIMATIONS: AnimationPreview[] = [
     id: 'burn', label: 'Burn damage',
     note: 'LP lost to an effect rather than an attack: the leader flashes and the number rises, with no streak.',
     beats: (ctx) => [{ events: [ev({ type: 'damage', seat: ctx.foe, ...leaderOf(ctx.view, ctx.foe), amount: 500, text: 'burn' })], wait: 1600 }],
+  },
+  {
+    id: 'heal', label: 'LP recovered',
+    note: 'A player gains LP: a white aura glows in from the edges of the screen, and as it fades the LP gained (+500) rises in green in the middle.',
+    beats: (ctx) => [{ events: [ev({ type: 'heal', seat: ctx.me, ...leaderOf(ctx.view, ctx.me), amount: 500 })], wait: 1600 }],
   },
   {
     id: 'hurt', label: 'Your leader is hit',
@@ -422,7 +860,7 @@ export const ANIMATIONS: AnimationPreview[] = [
   },
   {
     id: 'rarity', label: 'Rarity up',
-    note: 'A monster that reaches a new rarity: its card rises at the new rarity with rays and sparks, after the kill\'s own popup. Each play shows the next rarity.',
+    note: 'A monster of yours that reaches a new rarity: only the log line plays here; the card rises at its new rarity with rays and sparks once you return to the lobby. Each play queues the next rarity.',
     beats: (ctx) => {
       const rarity = RARITY_STEPS[rarityStep++ % RARITY_STEPS.length];
       return [{ events: [ev({ type: 'rarity', seat: ctx.me, num: monsterNum(ctx), ...ctx.cursor, text: rarity })], wait: 3400 }];

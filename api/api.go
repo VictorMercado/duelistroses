@@ -122,7 +122,8 @@ const (
 type createRoomRequest struct {
 	ID          string   `json:"id"`
 	Mode        string   `json:"mode"`
-	Seats       []string `json:"seats"` // "human", "bot", "bot:<personality>", "bot:llm" or "bot:llm:<model>"
+	Seats       []string `json:"seats"`     // "human", "bot", "bot:<personality>", "bot:llm" or "bot:llm:<model>"
+	SeatDecks   []string `json:"seatDecks"` // optional deck id per seat (empty = random starter)
 	Size        int      `json:"size"`
 	MapID       string   `json:"mapId"` // a map id, MapRandom, or MapGenerate (also when empty)
 	TurnSeconds *int     `json:"turnSeconds"`
@@ -157,9 +158,18 @@ func (s *Server) createRoom(w http.ResponseWriter, r *http.Request) {
 	if req.TurnSeconds != nil {
 		opts.TurnSeconds = *req.TurnSeconds
 	}
-	for _, seat := range req.Seats {
+	for i, seat := range req.Seats {
 		kind, botKind, _ := strings.Cut(seat, ":")
-		opts.Seats = append(opts.Seats, game.SeatSpec{Kind: kind, BotKind: botKind})
+		spec := game.SeatSpec{Kind: kind, BotKind: botKind}
+		if kind == game.KindBot && i < len(req.SeatDecks) && req.SeatDecks[i] != "" {
+			deck, err := s.Hub.Content.PlayableDeck(req.SeatDecks[i], user.ID)
+			if err != nil {
+				fail(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			spec.Deck = deck
+		}
+		opts.Seats = append(opts.Seats, spec)
 	}
 
 	opts.MapChoice = req.MapID

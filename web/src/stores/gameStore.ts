@@ -114,6 +114,7 @@ interface GameState {
 
   setStatus: (status: ConnectionStatus) => void;
   setRoom: (room: RoomInfo | null, seat?: number, watch?: number, admin?: boolean, tools?: boolean, sandbox?: SandboxInfo | null, display?: boolean) => void;
+  setSandbox: (sandbox: SandboxInfo | null) => void;
   setCursor: (cid: number, cursor: RemoteCursor | null) => void;
   setSelection: (cid: number, selection: RemoteSelection | null) => void;
   /** A server state; `answers` is the id of our action it answers, if any. Its events go out with publishEvents. */
@@ -163,6 +164,7 @@ export const useGameStore = create<GameState>((set) => ({
 
   setStatus: (status) => set({ status }),
   setRoom: (room, seat, watch, admin, tools, sandbox, display) => set((state) => ({ room, players: room?.seats ?? [], seat: seat ?? state.seat, watch: watch ?? state.watch, admin: admin ?? state.admin, tools: tools ?? state.tools, sandbox: sandbox === undefined ? state.sandbox : sandbox, display: display ?? state.display })),
+  setSandbox: (sandbox) => set({ sandbox }),
   setCursor: (cid, cursor) => set((state) => {
     const cursors = { ...state.cursors };
     if (cursor) cursors[cid] = cursor; else delete cursors[cid];

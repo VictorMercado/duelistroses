@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { catalogCard } from "@/game/catalog";
 import { ApiError, getDeckAssistant, sendDeckAssistant, type DeckProposal, type LLMModelInfo } from "@/net/api";
 import CardFace from "./CardFace";
+import { deckRituals, tributeLabel } from "@/game/ritualDeck";
 
 const small = "border border-white/25 px-2 py-1 text-xs hover:border-white active:border-yellow-400 disabled:opacity-40 pointer-coarse:min-h-10";
 const primary = "bg-yellow-600 px-3 py-1 text-xs font-bold text-black hover:bg-yellow-500 disabled:opacity-40 pointer-coarse:min-h-10";
@@ -89,15 +90,15 @@ export default function DeckAssistant({ token, guest, draft, open, onClose, onUs
       onClick={onClose}
     >
       <section
-        className="flex min-h-0 flex-1 flex-col gap-2 border border-yellow-400/40 bg-black/90 p-3 font-mono text-white shadow-2xl md:backdrop-blur"
+        className="flex min-h-0 flex-1 flex-col gap-2 border border-yellow-400/40 bg-neutral-950 p-3 lg:bg-black/90 font-mono text-white shadow-2xl md:backdrop-blur"
         onClick={(e) => e.stopPropagation()}
         aria-label="Deck assistant"
       >
         <div className="flex items-center gap-2">
-          <b className="text-yellow-300">✨ Ask Claude</b>
+          <b className="shrink-0 whitespace-nowrap text-yellow-300">✨ Ask Claude</b>
           {models.length > 0 ? (
             <select
-              className="min-w-0 border border-white/20 bg-black/60 px-1 py-0.5 text-[11px] text-white outline-none focus:border-yellow-400 disabled:opacity-60"
+              className="min-w-0 flex-1 truncate border border-white/20 bg-black/60 px-1 py-0.5 text-[11px] lg:flex-none text-white outline-none focus:border-yellow-400 disabled:opacity-60"
               value={model}
               disabled={!!session || busy}
               title={session ? "Start a new chat to change the model" : "Model for this chat (administrators only)"}
@@ -106,9 +107,9 @@ export default function DeckAssistant({ token, guest, draft, open, onClose, onUs
             >
               {models.map((m) => <option key={m.id} value={m.id}>{m.label}{m.inputPerM !== undefined ? ` · $${m.inputPerM}/$${m.outputPerM} per M` : ""}</option>)}
             </select>
-          ) : model && <span className="text-[11px] text-white/40">{model.replace(/^claude-/, "")}</span>}
-          <button className={`${small} ml-auto`} disabled={busy || entries.length === 0} onClick={reset}>New chat</button>
-          <button className={small} onClick={onClose} aria-label="Close the deck assistant">✕</button>
+          ) : model && <span className="min-w-0 truncate text-[11px] text-white/40">{model.replace(/^claude-/, "")}</span>}
+          <button className={`${small} ml-auto shrink-0 whitespace-nowrap`} disabled={busy || entries.length === 0} onClick={reset}>New chat</button>
+          <button className={`${small} shrink-0`} onClick={onClose} aria-label="Close the deck assistant">✕</button>
         </div>
 
         {guest ? (
@@ -138,7 +139,7 @@ export default function DeckAssistant({ token, guest, draft, open, onClose, onUs
                       </details>
                     )}
                     {models.length > 0 && <span className="text-[10px] text-white/30">{entry.model.replace(/^claude-/, "")}</span>}
-                    {entry.text && <p className="whitespace-pre-wrap text-sm text-white/90">{entry.text}</p>}
+                    {entry.text && <p className="whitespace-pre-wrap text-sm text-white/90"><Inline text={entry.text} /></p>}
                     {entry.proposals.map((p, j) => <ProposalCard key={j} proposal={p} editing={!!draft.id} onUse={(asNew) => onUse(p, asNew)} />)}
                   </div>
                 ),
@@ -168,18 +169,28 @@ export default function DeckAssistant({ token, guest, draft, open, onClose, onUs
   );
 }
 
+/** Claude's replies use light Markdown; show **bold** and `code` instead of the raw marks. */
+function Inline({ text }: { text: string }) {
+  return text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/g).map((part, i) =>
+    part.startsWith("**") && part.endsWith("**") && part.length > 4 ? <b key={i} className="text-yellow-200">{part.slice(2, -2)}</b>
+      : part.startsWith("`") && part.endsWith("`") && part.length > 2 ? <code key={i} className="text-yellow-100">{part.slice(1, -1)}</code>
+        : part,
+  );
+}
+
 function ProposalCard({ proposal, editing, onUse }: { proposal: DeckProposal; editing: boolean; onUse: (asNew: boolean) => void; }) {
   const leader = catalogCard(proposal.leaderNum);
   const counts = new Map<number, number>();
   for (const n of proposal.cards) counts.set(n, (counts.get(n) ?? 0) + 1);
+  const rituals = deckRituals(proposal.cards);
   return (
     <div className="flex flex-col gap-2 border border-yellow-400/40 bg-yellow-950/20 p-2 text-xs">
       <div className="flex gap-2">
-        {leader && <CardFace num={leader.num} className="w-12 shrink-0" />}
+        {leader && <CardFace num={leader.num} className="w-16 shrink-0 self-start" />}
         <div className="min-w-0 flex-1">
           <b className="block truncate text-sm text-yellow-200">{proposal.name}</b>
-          <span className="text-white/50">♛ {leader?.name ?? `#${proposal.leaderNum}`} · {proposal.cards.length} cards · cost {proposal.deckCost} · {proposal.fusions} fusions</span>
-          {proposal.summary && <p className="mt-1 text-white/80">{proposal.summary}</p>}
+          <span className="text-white/50">♛ {leader?.name ?? `#${proposal.leaderNum}`} · {proposal.cards.length} cards · cost {proposal.deckCost} · {proposal.fusions} fusions{rituals.length > 0 && ` · ${rituals.length} ritual${rituals.length > 1 ? "s" : ""}`}</span>
+          {proposal.summary && <p className="mt-1 text-white/80"><Inline text={proposal.summary} /></p>}
         </div>
       </div>
       <details>
@@ -189,6 +200,16 @@ function ProposalCard({ proposal, editing, onUse }: { proposal: DeckProposal; ed
             <li key={num} className="truncate">{count}× {catalogCard(num)?.name ?? `#${num}`}</li>
           ))}
         </ul>
+        {rituals.length > 0 && (
+          <ul className="mt-2 flex flex-col gap-0.5 text-sky-200/90">
+            {rituals.map((r) => (
+              <li key={r.spell.num}>
+                ✦ {r.summon.name} <span className="text-white/50">via {r.spell.name} · sacrifice {r.tributes.map(tributeLabel).join(" + ")}</span>
+                {!r.met && <span className="ml-1 text-yellow-300">(no tributes in deck)</span>}
+              </li>
+            ))}
+          </ul>
+        )}
       </details>
       <div className="flex flex-wrap gap-2">
         {editing ? (

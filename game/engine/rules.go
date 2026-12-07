@@ -422,7 +422,8 @@ func (g *Game) combine(base, add *Card) *Card {
 
 	case "fuse":
 		if fused := g.Cat.Fuse(base.Def, add.Def); fused != nil {
-			result := &Card{ID: g.nextID, Def: fused, Owner: add.Owner, Home: add.Home, Pos: at}
+			// A fusion always lands face down: its owner flips it when they choose.
+			result := &Card{ID: g.nextID, Def: fused, Owner: add.Owner, Home: add.Home, Pos: at, FaceDown: true}
 			// Two teammates' monsters fused belong to both of them.
 			result.Shared = base.Shared || add.Shared || base.Owner != add.Owner
 			g.nextID++
@@ -436,7 +437,8 @@ func (g *Game) combine(base, add *Card) *Card {
 			if onBoard {
 				g.place(result, at)
 			}
-			g.emit(Event{Type: "fusion", Seat: result.Owner, CardID: result.ID, Num: cardNum(fused.Num), X: at.X, Y: at.Y})
+			// Only its owner learns what it became (see Event.ownerOnly).
+			g.emit(Event{Type: "fusion", Seat: result.Owner, CardID: result.ID, Num: cardNum(fused.Num), X: at.X, Y: at.Y, ownerOnly: true})
 			return result
 		}
 	}
@@ -702,7 +704,8 @@ func (g *Game) attackLeader(c *Card, leader *Seat) {
 	if g.springZoneTraps(c, leader.Leader) && (!c.OnBoard || g.bound(c)) {
 		return
 	}
-	amount := g.atk(c, g.Tiles[c.Pos])
+	// As in a battle, the attack lands on the target's square: the leader's terrain counts, not the attacker's.
+	amount := g.atk(c, g.Tiles[leader.Leader])
 	if g.ability(c, "shapesnatch") != nil && leader.LeaderDef != nil {
 		amount = leader.LeaderDef.Atk
 	}
@@ -751,9 +754,14 @@ func (g *Game) battle(att, def *Card) {
 	terrain := g.Tiles[target]
 	attSwing, defSwing := g.whimSwing(att), g.whimSwing(def)
 	power := g.fight(att, def, terrain, false, attSwing)
+	defStat := g.fight(def, att, terrain, def.Defense, defSwing)
 	g.Seats[att.Owner].Stats.Attacks++
 	g.nextBeat()
-	g.emit(Event{Type: "attack", Seat: att.Owner, CardID: att.ID, Num: cardNum(att.Def.Num), Target: def.ID, X: target.X, Y: target.Y, Amount: power})
+	g.emit(Event{
+		Type: "attack", Seat: att.Owner, CardID: att.ID, Num: cardNum(att.Def.Num),
+		Target: def.ID, TargetNum: cardNum(def.Def.Num), TargetAmount: &defStat, TargetDefense: def.Defense,
+		X: target.X, Y: target.Y, Amount: power,
+	})
 
 	// Battle damage skips a player whose monster in this fight shields it.
 	hurt := func(seat, amount int, by int) {
@@ -822,6 +830,9 @@ func (g *Game) battle(att, def *Card) {
 
 	if defenderFell {
 		g.Seats[att.Owner].Stats.BattlesWon++
+	}
+	if defenderFell || attackerFell {
+		g.nextBeat()
 	}
 	// The winner takes the square, except that nothing stays on a labyrinth.
 	if defenderFell && att.OnBoard && g.Tiles[target] != TerrainLabyrinth && g.Board[target] == nil {

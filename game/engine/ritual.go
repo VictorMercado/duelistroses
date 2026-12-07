@@ -28,6 +28,9 @@ func (t Tribute) accepts(def *CardDef) bool {
 		(t.MinDef == 0 || def.Def >= t.MinDef)
 }
 
+// Accepts says whether a card meets this requirement.
+func (t Tribute) Accepts(def *CardDef) bool { return t.accepts(def) }
+
 func (t Tribute) String() string {
 	if t.Name != "" {
 		return t.Name

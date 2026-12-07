@@ -1,8 +1,8 @@
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useFrame } from "@react-three/fiber";
-import { AdditiveBlending, BufferGeometry, DoubleSide, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial, PlaneGeometry, RingGeometry, Vector3 } from "three";
-import YugiohCard from "./YugiohCard";
-import { catalogCard, previewRenderCard } from "@/game/catalog";
+import { AdditiveBlending, BufferGeometry, DoubleSide, Float32BufferAttribute, Mesh, MeshBasicMaterial, PlaneGeometry, RingGeometry, Vector3 } from "three";
+import { catalogCard } from "@/game/catalog";
+import { registerStrikes, type Strike } from "@/game/destruction";
 import { useGameStore } from "@/stores/gameStore";
 import { holdFlash } from "@/stores/activationStore";
 import { CROSS_STRIKES } from "@/net/session";
@@ -12,10 +12,10 @@ import type { GameEvent } from "@/net/protocol";
  * Raigeki (and any spell that destroys along the lines of its square): the
  * spell goes off, then lightning comes down on every square of its row and
  * its column, the activation square first and then outwards, one square at a
- * time. A monster it destroyed is still standing on its square until its bolt
- * strikes it, and burns out in the flash.
+ * time. A monster it destroyed is the destruction layer's (game/destruction):
+ * it stands on its square until its bolt strikes, then is destroyed like any
+ * other card.
  */
-
 
 const PLANE = new PlaneGeometry(1, 1);
 const RING = new RingGeometry(0.3, 0.42, 32);
@@ -25,16 +25,14 @@ const FIRST = 0.55;
 const SPREAD = 0.065; // between one square and the next one out
 const BOLT = 0.32; // how long a bolt shows, flickering
 const AFTERGLOW = 0.5; // the square glows on after its bolt
-const BURN = 0.45; // a struck card burning out
 const SKY = 4.2; // how high the bolts start
 
 const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
 const reducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
 interface Square { x: number; y: number; at: number; main: boolean; }
-interface Victim { key: string; num: number; x: number; y: number; seat: number; at: number; }
 /** seed: the bolts' shapes, fresh for every cast. */
-interface Storm { key: string; seed: number; squares: Square[]; victims: Victim[]; end: number; }
+interface Storm { key: string; seed: number; squares: Square[]; end: number; }
 
 /** A seeded random, so a bolt keeps its shape from frame to frame. */
 function random(seed: number) {
@@ -149,46 +147,8 @@ function Strike({ square, seed, lift, clock }: { square: Square; seed: number; l
   );
 }
 
-/** A monster the lightning destroyed: standing until its bolt hits, then burnt out in white. */
-function Victim({ victim, lift, facing, isEnemy, clock }: { victim: Victim; lift: number; facing: number; isEnemy: boolean; clock: { current: number; }; }) {
-  const card = useMemo(() => ({ ...previewRenderCard(victim.num), isFaceDown: false, position: new Vector3(0, 0, 0) }), [victim.num]);
-  const group = useRef<Group>(null);
-  const cardGroup = useRef<Group>(null);
-  const cover = useRef<Mesh>(null);
-  useFrame(() => {
-    const t = clock.current - victim.at;
-    const burn = clamp01(t / BURN);
-    if (group.current) {
-      group.current.visible = burn < 1;
-      // Jolted as the bolt lands.
-      const jolt = t > 0 && t < 0.2 ? 0.03 * Math.sin(t * 120) : 0;
-      group.current.position.set(victim.x + jolt, victim.y - jolt * 0.6, lift + 0.11);
-      group.current.scale.setScalar(1 - 0.25 * burn);
-    }
-    if (cardGroup.current) cardGroup.current.visible = burn < 0.5;
-    if (cover.current) {
-      cover.current.visible = t >= 0;
-      (cover.current.material as MeshBasicMaterial).opacity = t < 0 ? 0 : burn < 0.5 ? burn * 2 : 2 - burn * 2;
-    }
-  });
-  return (
-    <group ref={group} position={[victim.x, victim.y, lift + 0.11]}>
-      <group ref={cardGroup}>
-        <Suspense fallback={null}>
-          <YugiohCard card={card} facing={facing} isEnemy={isEnemy} />
-        </Suspense>
-      </group>
-      <group rotation={[0, 0, facing]}>
-        <mesh ref={cover} geometry={PLANE} scale={[0.68, 0.98, 1]} position={[0, 0, 0.03]} visible={false} raycast={() => null}>
-          <meshBasicMaterial color="#e6f3ff" transparent opacity={0} depthWrite={false} toneMapped={false} />
-        </mesh>
-      </group>
-    </group>
-  );
-}
-
-function StormEffect({ storm, liftAt, facingFor, isEnemy, onDone }: {
-  storm: Storm; liftAt: (x: number, y: number) => number; facingFor: (seat: number) => number; isEnemy: (seat: number) => boolean; onDone: () => void;
+function StormEffect({ storm, liftAt, onDone }: {
+  storm: Storm; liftAt: (x: number, y: number) => number; onDone: () => void;
 }) {
   const clock = useRef(0);
   const done = useRef(false);
@@ -210,9 +170,6 @@ function StormEffect({ storm, liftAt, facingFor, isEnemy, onDone }: {
       <mesh ref={sky} geometry={PLANE} scale={[40, 40, 1]} position={[0, 0, 0.6]} raycast={() => null}>
         <meshBasicMaterial color="#7fb8ff" transparent opacity={0} depthWrite={false} blending={AdditiveBlending} toneMapped={false} />
       </mesh>
-      {storm.victims.map((v) => (
-        <Victim key={v.key} victim={v} lift={liftAt(v.x, v.y)} facing={facingFor(v.seat)} isEnemy={isEnemy(v.seat)} clock={clock} />
-      ))}
       {storm.squares.map((s, i) => (
         <Strike key={`${s.x},${s.y}`} square={s} seed={storm.seed + i * 7919} lift={liftAt(s.x, s.y)} clock={clock} />
       ))}
@@ -220,7 +177,7 @@ function StormEffect({ storm, liftAt, facingFor, isEnemy, onDone }: {
   );
 }
 
-/** Works out a storm from one update's events: the squares to strike, and when, and the monsters it destroyed. */
+/** Works out a storm from one update's events: the squares to strike, and when. */
 function stormOf(events: GameEvent[], size: number, key: string): Storm | null {
   const spell = events.find((e) => e.type === "spell" && CROSS_STRIKES.has(catalogCard(e.num ?? -1)?.effect?.op ?? ""));
   if (!spell) return null;
@@ -236,21 +193,24 @@ function stormOf(events: GameEvent[], size: number, key: string): Storm | null {
       squares.push({ x, y, at: FIRST + (fast ? 0 : distance * SPREAD), main: distance === 0 });
     }
   }
-  const victims: Victim[] = events
-    .filter((e) => e.type === "destroyed" && e.cardId !== spell.cardId && (e.x === spell.x || e.y === spell.y) && e.text !== "used")
-    .map((e, i) => ({
-      key: `${key}:${i}`, num: e.num ?? -1, x: e.x, y: e.y, seat: e.seat,
-      at: squares.find((s) => s.x === e.x && s.y === e.y)?.at ?? FIRST,
-    }))
-    .filter((v) => v.num >= 0);
   const last = Math.max(...squares.map((s) => s.at));
-  return { key, seed: Math.floor(Math.random() * 1e6), squares, victims, end: last + Math.max(BOLT + AFTERGLOW, BURN) + 0.1 };
+  return { key, seed: Math.floor(Math.random() * 1e6), squares, end: last + BOLT + AFTERGLOW + 0.1 };
 }
 
+// A card on a struck square is destroyed as its bolt lands.
+registerStrikes("lightning", (events, view) => {
+  const storm = stormOf(events, view.size, "");
+  const strikes = new Map<number, Strike>();
+  if (!storm) return strikes;
+  for (const e of events) {
+    const square = e.type === "destroyed" && e.cardId != null ? storm.squares.find((s) => s.x === e.x && s.y === e.y) : undefined;
+    if (square) strikes.set(e.cardId!, { at: square.at });
+  }
+  return strikes;
+});
+
 /** Lightning on the board for every Raigeki cast. */
-export default function Lightning({ liftAt, facingFor, isEnemy }: {
-  liftAt: (x: number, y: number) => number; facingFor: (seat: number) => number; isEnemy: (seat: number) => boolean;
-}) {
+export default function Lightning({ liftAt }: { liftAt: (x: number, y: number) => number; }) {
   const [storms, setStorms] = useState<Storm[]>([]);
   // The popup waits for each storm (see holdFlash): taken as the storm starts, before the popup is queued.
   const holds = useRef(new Map<string, () => void>());
@@ -277,8 +237,6 @@ export default function Lightning({ liftAt, facingFor, isEnemy }: {
           key={storm.key}
           storm={storm}
           liftAt={liftAt}
-          facingFor={facingFor}
-          isEnemy={isEnemy}
           onDone={() => finish(storm.key)}
         />
       ))}

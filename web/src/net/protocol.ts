@@ -126,6 +126,9 @@ export interface GameEvent {
   cardId?: number;
   num?: number;
   target?: number;
+  targetNum?: number;
+  targetAmount?: number;
+  targetDefense?: boolean;
   x: number;
   y: number;
   amount?: number;
@@ -264,10 +267,35 @@ export type AdminTool =
   /** Show only what the seat being played may see: the other side's face-down cards and hand stay hidden. */
   | { op: 'hidden'; on: boolean; }
   /** A saved map's id, or '' for a freshly generated one. Another size deals a new duel. */
-  | { op: 'map'; map: string; };
+  | { op: 'map'; map: string; }
+  /** Tops each side of the field up to five random monsters (face up, some in defense) and five spells or traps (set face down), on free squares. */
+  | { op: 'scatter'; }
+  /** Time-travel to a recorded step index in the sandbox timeline. */
+  | { op: 'rewind'; num: number; }
+  /** Pin a step index as the starting situation (-1 clears the pin). */
+  | { op: 'pin'; num: number; }
+  /** Request all recorded sandbox frames as a replay document. */
+  | { op: 'replay'; };
 
 /** A fusion recipe within reach of the hand (sandbox only): hand card a with hand card b, or a onto our monster at (x, y). */
 export interface FusionHint { a: number; b: number; onField?: boolean; x: number; y: number; result: number; }
+
+export interface SandboxStepInfo {
+  id: number;
+  seat: number;
+  turnCount: number;
+  round: number;
+  tool?: string;
+  label: string;
+  summary?: string;
+  events?: number;
+}
+
+export interface SandboxHistory {
+  cursor: number;
+  pin: number;
+  steps: SandboxStepInfo[];
+}
 
 /** An administrator's sandbox: they play every seat. */
 export interface SandboxInfo {
@@ -277,6 +305,25 @@ export interface SandboxInfo {
   unlimited: boolean;
   /** Only what the seat being played may see is shown, as a player would see it. */
   hidden?: boolean;
+  /** Recorded timeline for time-travel and event replay. */
+  history?: SandboxHistory;
+}
+
+export interface SandboxReplayFrame {
+  at: number;
+  seat: number;
+  action?: { type: string; cardId?: number; cardIds?: number[]; x: number; y: number; flip?: boolean; defense?: boolean; choice?: number; };
+  tool?: string;
+  label?: string;
+  state: GameView;
+  events?: GameEvent[];
+}
+
+export interface SandboxReplayDoc {
+  v: number;
+  room: RoomInfo;
+  frames: SandboxReplayFrame[];
+  end: { finished: boolean; winnerTeam: number; turns: number; ended: string; };
 }
 
 export type Action =
@@ -295,8 +342,10 @@ export type ServerMessage =
   | { t: 'chat'; cid: number; name: string; seat: number; spectator?: boolean; message: string; }
   | { t: 'cursor'; cid: number; name?: string; seat: number; x: number; y: number; spectator?: boolean; gone?: boolean; }
   | { t: 'room'; room: RoomInfo; }
+  | { t: 'sandbox'; sandbox: SandboxInfo; }
+  | { t: 'sandboxReplay'; id?: number; replay: SandboxReplayDoc; }
   | { t: 'sel'; cid: number; seat: number; name?: string; sel: Selection; }
-  | { t: 'state'; seq: number; state: GameView; events?: GameEvent[]; id?: number; deadline?: number; }
+  | { t: 'state'; seq: number; state: GameView; events?: GameEvent[]; id?: number; cut?: boolean; deadline?: number; }
   | { t: 'error'; id?: number; message: string; }
   | { t: 'say'; seat: number; message: string; }
   /** An LLM bot's reasoning and the move it led to; sent to administrators only. */

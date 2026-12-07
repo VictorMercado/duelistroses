@@ -196,6 +196,9 @@ func (p plan) summon(b board, a engine.Action, target engine.Pos) float64 {
 	if !def.IsMonster() {
 		switch {
 		case def.Kind == engine.KindTrap:
+			if b.openAroundLeader() <= 1 {
+				return 0 // don't seal the leader's last open square
+			}
 			// A trap is best laid where the enemy will walk: toward them.
 			return max(1, 25+p.t.setCard-float64(b.toEnemy(target)))
 		case def.Effect != nil && def.Effect.Op == "equip":
@@ -207,6 +210,9 @@ func (p plan) summon(b board, a engine.Action, target engine.Pos) float64 {
 				if v := p.spell(b, at, def.Effect); v >= 100 {
 					return v - 5
 				}
+			}
+			if b.openAroundLeader() <= 1 {
+				return 0
 			}
 			return max(1, 20+p.t.setCard)
 		}
@@ -229,7 +235,7 @@ func (p plan) summon(b board, a engine.Action, target engine.Pos) float64 {
 	score := 40 + worth/100
 
 	if p.marching {
-		score -= 2 * float64(b.toEnemy(target))
+		score -= 2 * float64(b.toEnemyFor(target, def))
 	} else {
 		// Holding: stand between the leader and whatever comes for it.
 		score -= float64(b.nearestFoe(target))
@@ -279,6 +285,13 @@ func (p plan) move(b board, a engine.Action, target engine.Pos) float64 {
 			if theirs := b.def(occupant.Num); theirs != nil && !occupant.FaceDown && !theirs.IsMonster() {
 				return 60
 			}
+			return 0
+		}
+		// Step a blocking spell/trap out of the leader's ring when it needs room.
+		from := engine.Pos{X: c.X, Y: c.Y}
+		if dist(from, p.leader) == 1 && dist(target, p.leader) > 1 &&
+			((b.openAroundLeader() == 0 && b.me.PlaysLeft > 0 && len(b.o.View.Hand) > 0) || p.restless > 0 || (p.marching && p.t.leaderPush > 0)) {
+			return max(10, 20+float64(b.toEnemy(from)-b.toEnemy(target)))
 		}
 		return 0
 	}
@@ -310,10 +323,10 @@ func (p plan) move(b board, a engine.Action, target engine.Pos) float64 {
 	}
 	score := 0.0
 	if p.marching {
-		if progress := b.toEnemy(from) - b.toEnemy(target); progress > 0 {
+		if progress := b.toEnemyFor(from, def) - b.toEnemyFor(target, def); progress > 0 {
 			score = p.t.advance * float64(progress)
 			// Within reach of the enemy leader: a direct attack next turn.
-			if b.toEnemy(target) <= reachOf(def, terrain) {
+			if b.toEnemyFor(target, def) <= reachOf(def, terrain) {
 				score += 6
 			}
 		}
@@ -329,6 +342,10 @@ func (p plan) move(b board, a engine.Action, target engine.Pos) float64 {
 				score = 5 * float64(closer)
 			}
 		}
+	}
+	if score == 0 && dist(from, p.leader) == 1 && dist(target, p.leader) > 1 &&
+		((b.openAroundLeader() == 0 && b.me.PlaysLeft > 0 && len(b.o.View.Hand) > 0) || p.restless > 0) {
+		score = 12 // clear the leader's ring when boxed in
 	}
 	if score > 0 && engine.TerrainBonus(terrain, def.Type) > 0 {
 		score += 3
@@ -461,7 +478,7 @@ func (p plan) leaderStep(b board, target engine.Pos) float64 {
 		}
 		return score
 	}
-	if eats || dangerThere > dangerHere {
+	if dangerThere > dangerHere {
 		return 0
 	}
 
@@ -472,7 +489,13 @@ func (p plan) leaderStep(b board, target engine.Pos) float64 {
 		nerve := min(0.8, p.t.leaderNerve+0.1*float64(p.restless))
 		push := max(p.t.leaderPush, 20*float64(p.restless))
 		if progress > 0 && b.toEnemy(target) >= 3 && float64(dangerThere) <= nerve*float64(lp) {
-			return push
+			if !eats {
+				return push
+			}
+			// Boxed in and stalled: eat a blocking own card if nothing can step aside.
+			if p.restless > 0 && (b.openAroundLeader() == 0 || p.restless >= 2) {
+				return max(5, push-30)
+			}
 		}
 	}
 	return 0

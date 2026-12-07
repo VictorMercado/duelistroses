@@ -18,6 +18,7 @@ type replayFrame struct {
 	Action *engine.Action `json:"action,omitempty"`
 	// Tool is an administrator's test tool ("give", "deck"...), if one was used.
 	Tool   string         `json:"tool,omitempty"`
+	Label  string         `json:"label,omitempty"`
 	State  engine.View    `json:"state"`
 	Events []engine.Event `json:"events,omitempty"`
 }

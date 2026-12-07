@@ -169,7 +169,7 @@ func (g *Game) activate(c *Card) {
 	// An enemy counter trap can cancel the spell before anything happens.
 	g.shielded = nil
 	for _, t := range g.boardCards() {
-		if !g.trapReady(t, "spell", c.Owner) || !counters(t.Def.Effect, c) {
+		if !g.trapArmed(t, "spell", c.Owner) || !counters(t.Def.Effect, c) || !g.trapLive(t) {
 			continue
 		}
 		e := t.Def.Effect
@@ -330,11 +330,11 @@ func (g *Game) resolve(c *Card) {
 
 	case "boost":
 		for _, m := range g.monsters(selected) {
-			g.powerUp(m, e.Amount, e.Amount, owner.Index)
+			g.boosted(m, c, g.powerUpBy(m, e.Amount, e.Amount, owner.Index))
 		}
 	case "boostOwnDef":
 		for _, m := range g.monsters(func(m *Card) bool { return g.sameTeam(m.Owner, c.Owner) }) {
-			g.powerUp(m, 0, e.Amount, owner.Index)
+			g.boosted(m, c, g.powerUpBy(m, 0, e.Amount, owner.Index))
 		}
 	case "swapStats":
 		for _, m := range g.monsters(func(m *Card) bool { return !spared(m) }) {
@@ -353,7 +353,7 @@ func (g *Game) resolve(c *Card) {
 			g.damage(s.Index, half, c.Def.Name, owner.Index)
 		}
 		for _, m := range g.monsters(own) {
-			g.powerUp(m, total, 0, owner.Index)
+			g.boosted(m, c, g.powerUpBy(m, total, 0, owner.Index))
 		}
 
 	case "terrain":
@@ -456,6 +456,8 @@ func (g *Game) resolve(c *Card) {
 		sortPos(squares)
 		g.rng.Shuffle(len(squares), func(a, b int) { squares[a], squares[b] = squares[b], squares[a] })
 		for _, p := range squares[:min(max(e.Count, 1), len(squares))] {
+			// Every square a meteor hits, for the shower to fall on.
+			g.emit(Event{Type: "meteor", Seat: owner.Index, CardID: c.ID, X: p.X, Y: p.Y})
 			if m := g.Board[p]; m != nil && m != c && !spared(m) {
 				m.FaceDown = false
 				g.bury(m, "spell", owner.Index)
@@ -803,37 +805,51 @@ func (g *Game) springTrap(t *Card) {
 }
 
 // trapLive says whether a trap may go off at all: Ancient Tree of
-// Enlightenment stops every trap, and an enemy Royal Decree stops this one.
+// Enlightenment stops every trap, and an enemy Royal Decree exposes,
+// nullifies, and permanently spellbinds any trap that tries to go off.
 func (g *Game) trapLive(t *Card) bool {
 	if g.anyAura("noTraps") {
 		return false
 	}
-	for _, d := range g.Board {
-		if d.Def.Kind == KindTrap && d.Def.Effect != nil && d.Def.Effect.Op == "trapDecree" && !g.sameTeam(d.Owner, t.Owner) {
+	for _, d := range g.boardCards() {
+		if d.Def.Kind == KindTrap && d.Def.Effect != nil && d.Def.Effect.Op == "trapDecree" && d.Spellbound == 0 && !g.sameTeam(d.Owner, t.Owner) {
+			if t.FaceDown {
+				g.revealTrap(t)
+			}
 			if d.FaceDown {
 				g.revealTrap(d)
+			} else {
+				g.nextBeat()
+				g.emit(Event{Type: "trap", Seat: d.Owner, CardID: d.ID, Num: cardNum(d.Def.Num), X: d.Pos.X, Y: d.Pos.Y, Text: d.Def.Name})
 			}
+			g.spellbind(t, -1)
 			return false
 		}
 	}
 	return true
 }
 
-// trapReady says whether a trap waits for a trigger set off by an enemy
-// seat: set face down (or permanent), and allowed to go off.
-func (g *Game) trapReady(t *Card, trigger string, enemy int) bool {
+// trapArmed says whether a trap could answer a trigger set off by an enemy
+// seat: set face down (or permanent), not spellbound, and matching trigger.
+func (g *Game) trapArmed(t *Card, trigger string, enemy int) bool {
 	e := t.Def.Effect
-	if !t.OnBoard || t.Def.Kind != KindTrap || e == nil || e.Trigger != trigger || g.sameTeam(t.Owner, enemy) {
+	if !t.OnBoard || t.Def.Kind != KindTrap || e == nil || e.Trigger != trigger || g.sameTeam(t.Owner, enemy) || t.Spellbound != 0 {
 		return false
 	}
-	return (t.FaceDown || e.Permanent) && g.trapLive(t)
+	return t.FaceDown || e.Permanent
+}
+
+// trapReady says whether a trap waits for a trigger set off by an enemy
+// seat: armed, and allowed to go off.
+func (g *Game) trapReady(t *Card, trigger string, enemy int) bool {
+	return g.trapArmed(t, trigger, enemy) && g.trapLive(t)
 }
 
 // trapFires reports whether a face-down trap goes off for a monster that has
 // just moved, or is about to attack, at the square at.
 func trapFires(t, mover *Card, at Pos, g *Game) bool {
 	e := t.Def.Effect
-	if e == nil || e.Trigger != "move" || !t.FaceDown || g.sameTeam(t.Owner, mover.Owner) {
+	if e == nil || e.Trigger != "move" || !t.FaceDown || t.Spellbound != 0 || g.sameTeam(t.Owner, mover.Owner) {
 		return false
 	}
 	if e.Range != "full" && t.Pos.Steps(at) > 1 {
@@ -913,15 +929,19 @@ func (g *Game) springAttackTraps(att *Card, defender int) bool {
 		g.springTrap(t)
 		switch e.Op {
 		case "trapNegate":
+			// Shown on the board: a barrier stops the attacker where it stands.
+			g.emit(Event{Type: "negate", Seat: att.Owner, CardID: att.ID, Num: publicNum(att), X: att.Pos.X, Y: att.Pos.Y, Text: t.Def.Name})
 			return true
 		case "trapMirrorForce":
-			// Only the attacking player's face-up monsters in attack position.
-			for _, m := range g.monsters(func(m *Card) bool { return m.Owner == att.Owner && !m.FaceDown && !m.Defense }) {
+			// Every enemy monster in attack position, face down or not.
+			for _, m := range g.monsters(func(m *Card) bool { return !g.sameTeam(m.Owner, t.Owner) && !m.Defense }) {
 				g.bury(m, "trap", t.Owner)
 			}
 			return true
 		case "trapWeaken":
-			att.AtkMod -= g.here(att) / 2
+			drop := g.here(att) / 2
+			att.AtkMod -= drop
+			g.emit(Event{Type: "weaken", Seat: att.Owner, CardID: att.ID, Num: cardNum(att.Def.Num), X: att.Pos.X, Y: att.Pos.Y, Amount: drop, Text: t.Def.Name})
 		}
 		if !att.OnBoard {
 			return true
@@ -939,7 +959,7 @@ func isAttackTrap(c *Card) bool {
 // a trap (Shadow of Eyes, Gorgon's Eye).
 func (g *Game) springPositionTraps(c *Card) {
 	for _, t := range g.boardCards() {
-		if !g.trapReady(t, "defense", c.Owner) || (t.Def.Effect.Range != "full" && t.Pos.Steps(c.Pos) > 1) {
+		if !g.trapArmed(t, "defense", c.Owner) || (t.Def.Effect.Range != "full" && t.Pos.Steps(c.Pos) > 1) || !g.trapLive(t) {
 			continue
 		}
 		e := t.Def.Effect

@@ -1,21 +1,25 @@
 import { selectRole, useGameStore } from '@/stores/gameStore';
 import { useSessionStore } from '@/stores/sessionStore';
 import { useMenuStore } from '@/stores/menuStore';
-import { cardName, ensureCatalog } from '@/game/catalog';
+import { cardName, catalogCard, ensureCatalog } from '@/game/catalog';
 import { playSfx, playSfxBatch, preloadSfx, type Sfx } from '@/game/sfx';
+import { DESTROYING, isDestruction } from '@/game/destruction';
+import { hearCastsOnBoard } from '@/game/castSounds';
+import { isRitualCast } from '@/stores/ritualStore';
 import { readyCards } from '@/game/preload';
 
 import { useFusionStore } from '@/stores/fusionStore';
-import { showBanner, useStageStore } from '@/stores/stageStore';
+import { finishBattle, showBanner, showBattle, untilShifted, useStageStore } from '@/stores/stageStore';
+import { terrainAt } from '@/game/terrain';
 import { director, pause, type ShowRun } from '@/game/director';
 import { initialStage, splitBeats, stageStep } from '@/game/beats';
 import { showDestiny } from '@/stores/destinyStore';
-import { celebrateRarity } from '@/stores/rarityStore';
+import { earnRarity } from '@/stores/rarityStore';
 import { clearActivations, flashHeld, showFlash, whenUnheld, type FlashCard } from '@/stores/activationStore';
 import { wsUrl } from './api';
 import { useVoiceStore, voice } from './voice';
 import { crumb, reportError } from './errorReport';
-import type { Action, AdminTool, GameEvent, GameView, LobbyMessage, RoomInfo, Selection, ServerMessage } from './protocol';
+import type { Action, AdminTool, GameEvent, GameView, LobbyMessage, RoomInfo, SandboxReplayDoc, Selection, ServerMessage } from './protocol';
 import { rarityInfo } from '@/const';
 import type { Rarity } from '@/types';
 
@@ -30,7 +34,9 @@ const MAX_RECONNECTS = 6;
 const LAND_MS = 650;
 /** How long a step that changes the board but has no popup or effect of its own is given to be seen. */
 const STEP_MS: Record<string, number> = { attack: 700, move: 380, position: 300, reveal: 380, summon: 450, leader: 380, damage: 500, terrain: 450, control: 450 };
-/** How long a spell with no effect of its own on the board glows where it was cast before what it destroyed is heard. */
+/** How long a spell/trap announcement leads before its board effect animations and effect sounds begin. */
+const CAST_EFFECT_DELAY_MS = 650;
+/** How long a spell with no effect of its own on the board glows where it was cast before what follows. */
 const CAST_GLOW_MS = 550;
 /** The longest one fusion chain may play before the duel goes on without it. */
 const FUSION_CAP_MS = 15000;
@@ -38,7 +44,7 @@ const FUSION_CAP_MS = 15000;
 const MERGED = new Set(['fusion', 'replaced', 'used']);
 
 /** Spell effects that strike down the caster's row and column: Raigeki's lightning (see components/game/Lightning). */
-export const CROSS_STRIKES = new Set(['destroyCross', 'destroySpellsCross']);
+export const CROSS_STRIKES = new Set(['destroyCross']);
 /** Spells that swallow the whole field into a black hole (Dark Hole): see components/game/DarkHole. */
 export const VOIDS = new Set(['destroyAll']);
 
@@ -48,6 +54,11 @@ export const VOIDS = new Set(['destroyAll']);
  * roll back: an action shows on the board when the server says it happened,
  * which on a healthy connection is a few milliseconds later.
  */
+/** The LP a direct attack in these events took off a deck leader, if any got through. */
+function directHit(events: GameEvent[]) {
+  return events.find((e) => e.type === 'damage' && e.text === 'direct attack' && (e.amount ?? 0) > 0);
+}
+
 class Session {
   private ws: WebSocket | null = null;
   private room = '';
@@ -127,6 +138,9 @@ class Session {
     this.cut();
     useGameStore.getState().reset();
     this.predicted.clear();
+    for (const waiter of this.replayWaiters.values()) waiter.reject(new Error('Disconnected'));
+    this.replayWaiters.clear();
+    this.onSandboxReset?.();
     this.served = null;
   }
 
@@ -136,6 +150,14 @@ class Session {
    * out of it, so they are not heard twice. A refusal just forgets them.
    */
   private predicted = new Map<number, Sfx[]>();
+  private replaySeq = 1_500_000_000;
+  private replayWaiters = new Map<number, { resolve: (doc: SandboxReplayDoc) => void; reject: (err: Error) => void; }>();
+  private onSandboxReset: (() => void) | null = null;
+
+  /** Registers a cleanup hook called when the live room resets/disconnects (used by net/replay). */
+  setSandboxResetHook(hook: (() => void) | null) {
+    this.onSandboxReset = hook;
+  }
 
   /**
    * Starts playing back a recorded duel (see net/replay): there is no
@@ -154,6 +176,31 @@ class Session {
   /** The last state the server sent, untouched by previews (see game/animationPreview). */
   private served: GameView | null = null;
   get lastServed() { return this.served; }
+
+  nextPlaybackSeq() {
+    return this.replaySeq++;
+  }
+
+  /** Returns the board to the last live server state after a sandbox replay. */
+  restoreLive() {
+    if (this.served) this.playback(this.replaySeq++, this.served, []);
+  }
+
+  /** Requests the recorded sandbox frames as a replay document over the live socket. */
+  requestSandboxReplay(): Promise<SandboxReplayDoc> {
+    return new Promise((resolve, reject) => {
+      const id = this.adminTool({ op: 'replay' });
+      if (!id) { reject(new Error('Not connected')); return; }
+      const timer = setTimeout(() => {
+        this.replayWaiters.delete(id);
+        reject(new Error('Timed out loading sandbox replay'));
+      }, 10000);
+      this.replayWaiters.set(id, {
+        resolve: (doc) => { clearTimeout(timer); resolve(doc); },
+        reject: (err) => { clearTimeout(timer); reject(err); },
+      });
+    });
+  }
 
   /**
    * One state of a replay, as if the server had sent it. Without events it
@@ -368,7 +415,20 @@ class Session {
       case 'room':
         store.setRoom(message.room);
         break;
+      case 'sandbox':
+        store.setSandbox(message.sandbox);
+        break;
+      case 'sandboxReplay': {
+        const waiter = message.id ? this.replayWaiters.get(message.id) : undefined;
+        if (message.id) this.replayWaiters.delete(message.id);
+        waiter?.resolve(message.replay);
+        break;
+      }
       case 'state': {
+        if (message.cut) {
+          this.cut();
+          this.onSandboxReset?.();
+        }
         // States are shown one after another, in the order they came, each
         // step by step (see present). The first state of a connection waits
         // (briefly) for its cards' art, so the opening hand can be played the
@@ -385,7 +445,14 @@ class Session {
       }
       case 'error':
         crumb('answer', `#${message.id ?? '-'} refused: ${message.message}`);
-        if (message.id) this.predicted.delete(message.id);
+        if (message.id) {
+          this.predicted.delete(message.id);
+          const waiter = this.replayWaiters.get(message.id);
+          if (waiter) {
+            this.replayWaiters.delete(message.id);
+            waiter.reject(new Error(message.message));
+          }
+        }
         store.pushLog(message.message, 'bad');
         playSfx('cant');
         this.listeners.forEach((listener) => listener(message.id, message.message));
@@ -434,7 +501,10 @@ class Session {
     if (message.id) this.predicted.delete(message.id);
     const chained = chainsOf(events);
 
-    useStageStore.getState().set(initialStage(prior, message.state, events));
+    const lpOverrides = !run.hurry && prior && events.some((e) => e.type === 'attack' && e.target != null && (e.target !== -1 || directHit(events)))
+      ? Object.fromEntries(prior.seats.map((s) => [s.index, s.lp]))
+      : null;
+    useStageStore.setState({ ...initialStage(prior, message.state, events), lpOverrides, battle: null });
     store.applyState(message.state, message.deadline ?? 0, message.id);
     // A card just drawn: its art, ready before it is played.
     void readyCards(message.state.hand.map((c) => c.num), 0);
@@ -447,6 +517,12 @@ class Session {
       await this.playStep(step, i, { run, seq: message.seq, events, prior, view: message.state, heard, chained, merged });
     }
     if (merged.length && run.live) await this.popup(run, merged.splice(0));
+    // Ground the steps did not account for shows as the state has it.
+    if (run.live) {
+      finishBattle();
+      const st = useStageStore.getState();
+      if (st.terrain || st.staged.length) useStageStore.setState({ terrain: null, staged: [] });
+    }
   }
 
   /** One step of a state (see present). */
@@ -466,32 +542,132 @@ class Session {
     const sounds: [Sfx, number?][] = [];
     for (const event of step) this.report(event, sounds, ctx.chained);
     // A fusion chain plays the merges' sounds as each one happens.
-    const fresh = sounds.filter(([name]) => !ctx.heard.has(name))
+    // Ground about to be reshaped on the board is heard from its animation, in step with it (see GameBoard's Tiles).
+    // Spellbinding effects play their own frame-synced lock audio (Spellbinding / SwordsOfRevealingLight).
+    const shifting = !run.hurry && !!useStageStore.getState().terrain && step.some((e) => e.type === 'terrain');
+    const binding = !run.hurry && step.some((e) => e.type === 'spellbound');
+    const fresh = sounds.filter(([name]) => !ctx.heard.has(name) && !(shifting && name === 'terrain') && !(binding && name === 'bind'))
       .filter(([name]) => !ctx.chained.size || (name !== 'bonk' && name !== 'powerup' && name !== 'cardIn'));
     const { cards: shown, merged } = this.popupCards(step, ctx.events, chains.length > 0);
     let cards = shown;
 
     // 2. A spell or trap going off is announced in a popup of its own, while
     // its effect plays on the board at the same time (step 3); the cards it
-    // destroys are heard as that effect ends, and shown once both are over.
+    // destroys are shown once both are over. Destroyed cards are seen and
+    // heard through the destruction layer (game/destruction), never here.
     const casts = !run.hurry && step.some((e) => (e.type === 'spell' || e.type === 'trap') && e.num != null && e.num >= 0);
-    const later = casts ? fresh.filter(([name]) => name === 'destroyed') : [];
-    playSfxBatch(casts ? fresh.filter(([name]) => name !== 'destroyed') : fresh);
+    // Mirror Force is heard only through the cards it destroys.
+    const quiet = casts && step.some((e) => e.type === 'trap' && catalogCard(e.num ?? -1)?.effect?.op === 'trapMirrorForce');
+    // A spell or trap the board shows going off is heard from that animation, in step with it
+    // (see components/game/SpellCasts), unless the LP it changes says more (see playSfxBatch).
+    const covered = fresh.some(([name]) => name === 'lifePoints' || name === 'lifeAttack');
+    const onBoard = casts && !quiet && step.some((e) => (e.type === 'spell' || e.type === 'trap') && !isRitualCast(e, step));
+    // (Not when its sound already played as we sent it: see predicted.)
+    const unheard = fresh.some(([name]) => name === 'spell' || name === 'trap');
+    if (onBoard && unheard && !covered) hearCastsOnBoard(step);
+    const batch = onBoard ? fresh.filter(([name]) => name !== 'spell' && name !== 'trap') : fresh;
     // Queued before the board's effects hear of the step, so a hold they put
     // on the popups (holdFlash) holds only the ones after it.
     const announced = casts ? this.popup(run, cards.filter((c) => !c.destroyed)) : null;
     if (casts) cards = cards.filter((c) => c.destroyed);
 
+    // Let the spell/trap announcement read briefly before its board effects
+    // and sounds begin, so the popup clears as the effect unfolds.
+    if (casts) {
+      await pause(run, CAST_EFFECT_DELAY_MS);
+      if (!run.live) return;
+    }
+    if (!quiet) playSfxBatch(batch);
+
+    // A battle, or a direct attack that gets through to a deck leader, is announced in the battle overlay.
+    const battleAttack = !run.hurry ? step.find((e) => e.type === 'attack' && e.target != null && (e.target !== -1 || directHit(step))) : undefined;
+    const direct = battleAttack?.target === -1;
+    if (battleAttack) {
+      // Battle-destroyed cards are animated inside BattleOverlay, so skip the redundant step-5 popup.
+      cards = cards.filter((c) => !c.destroyed);
+      const findCard = (id?: number) => (id == null ? undefined : ctx.view.cards.find((c) => c.id === id) ?? ctx.prior?.cards.find((c) => c.id === id));
+      const findNum = (id?: number) => {
+        const c = findCard(id);
+        if (c && c.num >= 0) return c.num;
+        const ev = [...step, ...ctx.events].find((e) => e.cardId === id && e.num != null && e.num >= 0);
+        return ev?.num ?? -1;
+      };
+      const attCard = findCard(battleAttack.cardId);
+      const attNum = battleAttack.num != null && battleAttack.num >= 0 ? battleAttack.num : findNum(battleAttack.cardId);
+      const attDef = catalogCard(attNum);
+      const hit = direct ? directHit(step) : undefined;
+      // A deck leader defends with its LP, before the hit.
+      const leader = hit ? (ctx.prior ?? ctx.view).seats.find((s) => s.index === hit.seat) : undefined;
+      const defCard = direct ? undefined : findCard(battleAttack.target);
+      const defNum = leader ? leader.leaderNum
+        : battleAttack.targetNum != null && battleAttack.targetNum >= 0 ? battleAttack.targetNum : findNum(battleAttack.target);
+      const defDef = catalogCard(defNum);
+      const defSeat = hit?.seat ?? defCard?.owner
+        ?? step.find((e) => e.cardId === battleAttack.target)?.seat
+        ?? (battleAttack.seat === 0 ? 1 : 0);
+      const defDefense = !direct && (battleAttack.targetDefense ?? defCard?.defense ?? false);
+      const attStat = battleAttack.amount ?? attCard?.atk ?? attDef?.atk ?? 0;
+      const attBase = attDef?.atk ?? attStat;
+      const attDelta = attStat - attBase;
+      const defStat = leader ? leader.lp : battleAttack.targetAmount ?? (defDefense
+        ? (defCard && !defCard.hidden ? defCard.def : defDef?.def ?? 0)
+        : (defCard && !defCard.hidden ? defCard.atk : defDef?.atk ?? 0));
+      const defBase = (defDefense ? defDef?.def : defDef?.atk) ?? defStat;
+      const defDelta = defStat - defBase;
+      const tiles = useStageStore.getState().terrain ?? ctx.view.tiles;
+      const terrain = terrainAt({ size: ctx.view.size, tiles }, battleAttack.x, battleAttack.y);
+      const damageEvt = hit ?? step.find((e) => e.type === 'damage' && e.text === 'battle');
+      const done = showBattle({
+        terrain,
+        attacker: {
+          seat: battleAttack.seat,
+          who: this.seatName(battleAttack.seat),
+          num: attNum,
+          stat: attStat,
+          atk: attStat,
+          def: Math.max(0, (attDef?.def ?? 0) + attDelta),
+          bonus: attDelta,
+          rarity: attCard?.rarity,
+          defense: false,
+          fell: step.some((e) => isDestruction(e) && e.cardId === battleAttack.cardId),
+        },
+        defender: {
+          seat: defSeat,
+          who: this.seatName(defSeat),
+          num: defNum,
+          stat: defStat,
+          atk: defDefense ? Math.max(0, (defDef?.atk ?? 0) + defDelta) : defStat,
+          def: defDefense ? defStat : Math.max(0, (defDef?.def ?? 0) + defDelta),
+          bonus: defDelta,
+          rarity: defCard?.rarity,
+          defense: defDefense,
+          leader: direct,
+          team: leader?.team,
+          fell: !direct && step.some((e) => isDestruction(e) && e.cardId === battleAttack.target),
+        },
+        damage: damageEvt && (damageEvt.amount ?? 0) > 0
+          ? { seat: damageEvt.seat, who: this.seatName(damageEvt.seat), amount: damageEvt.amount! }
+          : undefined,
+      });
+      await run.step(() => done, 6000);
+      if (!run.live) return;
+    }
+
     // 3. The board catches up to this step, and its events go out to the
     // board's effects.
     useStageStore.getState().advance(stageStep(step, ctx.prior, ctx.view));
+    // The overlay already showed (and sounded) a direct hit: the board's blade of wind would only repeat it.
+    useStageStore.setState({ attackAnnounced: direct });
     store.publishEvents(step);
-    if (later.length) {
-      // Lightning, a vortex... hold the popups while they play (see holdFlash);
-      // a spell with none just glows where it was cast for a moment.
+    // Direct attacks on deck leaders wait for their wind slash (see AttackSlashes).
+    if (!run.hurry && !battleAttack && step.some((e) => e.type === 'attack')) await run.step(() => whenUnheld(), 4000);
+    // The ground a field spell reshapes falls away and the new rises before what follows (see GameBoard's Tiles).
+    if (!run.hurry && step.some((e) => e.type === 'terrain')) await run.step(() => untilShifted(), 4000);
+    if (casts && (step.some(isDestruction) || flashHeld())) {
+      // The spell's effect and the cards it destroys hold the popups while
+      // they play (see holdFlash); otherwise it glows where it was cast a moment.
       if (flashHeld()) await run.step(() => whenUnheld(), 6500);
       else await pause(run, CAST_GLOW_MS);
-      playSfxBatch(later);
     }
     // The announcement plays out before anything after it.
     if (announced) await announced;
@@ -521,7 +697,7 @@ class Session {
       cards.unshift(...ctx.merged.splice(0));
     }
     if (cards.length) await this.popup(run, cards);
-    else await pause(run, Math.max(0, ...step.map((e) => STEP_MS[e.type] ?? 0)));
+    else if (!battleAttack) await pause(run, Math.max(0, ...step.map((e) => STEP_MS[e.type] ?? 0)));
   }
 
   /** Shows a popup, waiting for it unless the director is hurrying. */
@@ -587,8 +763,7 @@ class Session {
       case 'move': sound('move', 0.35); break;
       case 'attack':
         store.pushLog(`${who}'s ${cardName(event.num)} attacks${event.target === -1 ? ' directly' : ''} with ${event.amount} ATK.`);
-        // A direct attack lands on the leader: the board shows the hit (see LeaderStrikes), this is its sound.
-        if (event.target === -1) sound('lifeAttack');
+        // Every attack, on a monster or a leader, is heard as its blade lands (see components/game/AttackSlashes).
         break;
       case 'damage':
         store.pushLog(`${who} loses ${event.amount} LP.`, mine ? 'bad' : 'good');
@@ -606,15 +781,16 @@ class Session {
         } else if (event.text === 'absorbed') {
           store.pushLog(`${cardName(event.num)} was absorbed.`);
           sound('destroyed');
-        } else if (event.text === 'shield') {
-          store.pushLog(`${cardName(event.num)} was destroyed in place of the monster that absorbed it.`);
+        } else if (event.text === 'banished') {
+          store.pushLog(`${cardName(event.num)} was banished.`);
           sound('destroyed');
+        } else if (event.text === 'shield') {
+          // Destroyed cards are heard through the destruction layer (game/destruction), as they tear.
+          store.pushLog(`${cardName(event.num)} was destroyed in place of the monster that absorbed it.`);
         } else if (event.text === 'overflow') {
           store.pushLog(`${cardName(event.num)} had no room on the field and was destroyed.`, mine ? 'bad' : 'info');
-          sound('destroyed');
-        } else if (event.text === 'battle' || event.text === 'trap' || event.text === 'spell' || event.text === 'crushed' || event.text === 'trampled' || event.text === 'blast' || event.text === 'ability' || event.text === 'banished') {
+        } else if (DESTROYING.has(event.text ?? '')) {
           store.pushLog(`${cardName(event.num)} was destroyed (${event.text}).`);
-          sound('destroyed');
         }
         break;
       case 'flipBoost': store.pushLog(`${who}'s ${event.text ?? cardName(event.num)} is strengthened by the machines on the field (+${event.amount}).`, mine ? 'good' : 'info'); sound('powerup'); break;
@@ -643,9 +819,16 @@ class Session {
         sound('spell');
         break;
       case 'trap': store.pushLog(`${who}'s trap ${event.text} sprang!`, 'bad'); sound('trap'); break;
+      case 'weaken': store.pushLog(`${who}'s ${cardName(event.num)} lost ${event.amount ?? 0} ATK (${event.text ?? 'Mirror Wall'}).`, mine ? 'bad' : 'info'); break;
       case 'spellbound': sound('bind'); break;
       case 'terrain': sound('terrain'); break;
       case 'control': store.pushLog(`${who} took control of a card.`); break;
+      // A spell powering monsters up (see components/game/PowerSurge); a Reverse Trap makes it a loss.
+      case 'boost':
+        store.pushLog(`${who}'s ${cardName(event.num)} ${(event.amount ?? 0) > 0 ? 'gains' : 'loses'} ${Math.abs(event.amount ?? 0)} (${event.text}).`, (event.amount ?? 0) > 0 === mine ? 'good' : 'bad');
+        sound('powerup', 0.4);
+        break;
+      case 'negate': store.pushLog(`${event.text ?? 'A trap'} stopped ${who}'s ${cardName(event.num)} attacking.`, mine ? 'bad' : 'good'); break;
       case 'eliminated': store.pushLog(`${who} is out: ${event.text}.`, 'bad'); break;
       case 'concede': store.pushLog(`${who} conceded.`); break;
       case 'destinyDraw': {
@@ -661,8 +844,9 @@ class Session {
         // A monster crossed a rarity threshold by killing: its foil changes on the board at once.
         const rarity = rarityInfo(event.text as Rarity);
         store.pushLog(`${who}'s ${cardName(event.num)} is now ${/^[AEIOU]/.test(rarity.name) ? 'an' : 'a'} ${rarity.name}!`, mine ? 'good' : 'info');
-        if (event.num != null && event.num >= 0) celebrateRarity(who, event.num, event.text as Rarity, mine);
-        sound('powerup');
+        // Ours is celebrated back in the lobby, not in the middle of the duel (see stores/rarityStore).
+        if (mine && event.num != null && event.num >= 0) earnRarity(event.num, event.text as Rarity);
+        else sound('powerup');
         break;
       }
       case 'leaderWin': store.pushLog(`${event.text} is unleashed! ${who} wins.`, mine ? 'good' : 'bad'); break;
@@ -675,8 +859,6 @@ class Session {
 const ACTIVATIONS = new Set(['spell', 'trap', 'ability', 'flipBoost', 'blast']);
 /** Reasons a destroyed event gives when the card did not go to a graveyard: back to the deck, or into a monster. */
 const NOT_TO_GRAVEYARD = new Set(['returned', 'absorbed']);
-/** Reasons that mean a card was destroyed (by battle, an effect, being trampled or eaten); the rest just went to the graveyard. */
-const DESTROYING = new Set(['battle', 'spell', 'trap', 'ability', 'blast', 'crushed', 'negated', 'trampled', 'eaten', 'shield', 'overflow']);
 /** Reasons a card was given up to make another: a fusion's materials, a ritual's tributes. */
 const SACRIFICED = new Set(['fusion', 'sacrificed']);
 const goneLabel = (reason: string) => (reason === 'banished' ? 'BANISHED' : reason === 'crushed' ? 'CRUSHED BY TERRAIN'

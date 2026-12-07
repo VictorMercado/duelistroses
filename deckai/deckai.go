@@ -103,6 +103,9 @@ type Proposal struct {
 	// FusionDeck is the fusion deck that goes with it: the fusion monsters
 	// the cards can make, strongest first (see content.MaxFusionDeck).
 	FusionDeck []int `json:"fusionDeck"`
+	// Rituals is the ritual monsters its ritual spells summon, in deck
+	// order (see content.Catalog.Rituals).
+	Rituals []int `json:"rituals,omitempty"`
 }
 
 // Reply is one answer in a conversation.
@@ -503,6 +506,9 @@ func runTool(catalog *content.Catalog, name string, raw []byte) (out string, isE
 		} else {
 			msg += "\nNo fusions within the deck."
 		}
+		if rituals := ritualLines(catalog, in.Cards); len(rituals) > 0 {
+			msg += "\nRituals in the deck:\n" + strings.Join(rituals, "\n")
+		}
 		if name == "check_deck" {
 			return msg, false, fmt.Sprintf("checked %q: ok", in.Name), nil
 		}
@@ -511,7 +517,7 @@ func runTool(catalog *content.Catalog, name string, raw []byte) (out string, isE
 		return msg + "\nShown to the player.", false, fmt.Sprintf("proposed %q", in.Name), &Proposal{
 			Name: strings.TrimSpace(in.Name), LeaderNum: *in.LeaderNum, Cards: cards,
 			Summary: strings.TrimSpace(in.Summary), DeckCost: cost, Fusions: countFusions(catalog, in.Cards),
-			FusionDeck: catalog.FillFusions(cards, nil),
+			FusionDeck: catalog.FillFusions(cards, nil), Rituals: ritualMonsters(catalog, cards),
 		}
 	}
 	return "unknown tool " + name, true, "unknown tool " + name, nil
@@ -577,6 +583,9 @@ func describe(catalog *content.Catalog, d *engine.CardDef, full bool) string {
 	if catalog.IsFusionCard(d.Num) {
 		b.WriteString(" | FUSION (fusion deck only)")
 	}
+	if r := catalog.RitualOf(d.Num); r != nil {
+		fmt.Fprintf(&b, " | RITUAL: summons #%d %s (%d/%d) by sacrificing %s", r.Summon.Num, r.Summon.Name, r.Summon.Atk, r.Summon.Def, content.TributeList(r.Tributes))
+	}
 	if d.Locked {
 		b.WriteString(" | LOCKED")
 	} else if !catalog.Working(d.Num) {
@@ -589,6 +598,27 @@ func describe(catalog *content.Catalog, d *engine.CardDef, full bool) string {
 		b.WriteString(" | " + d.Text)
 	}
 	return b.String()
+}
+
+// ritualLines describes each ritual in a deck and whether its tributes are in it.
+func ritualLines(catalog *content.Catalog, cards []int) []string {
+	var out []string
+	for _, r := range catalog.Rituals(cards) {
+		state := "the deck holds monsters for every tribute"
+		if !r.Met {
+			state = "WARNING: the deck lacks monsters for these tributes, so the ritual can never be performed"
+		}
+		out = append(out, fmt.Sprintf("- %s summons %s (%d/%d) by sacrificing %s: %s", r.Spell.Name, r.Summon.Name, r.Summon.Atk, r.Summon.Def, content.TributeList(r.Tributes), state))
+	}
+	return out
+}
+
+func ritualMonsters(catalog *content.Catalog, cards []int) []int {
+	var out []int
+	for _, r := range catalog.Rituals(cards) {
+		out = append(out, r.Summon.Num)
+	}
+	return out
 }
 
 // fusionsOf lists the strongest monsters a card fuses into, with a partner for each.
@@ -677,7 +707,7 @@ func (a *Assistant) reference(catalog *content.Catalog) string {
 	}
 	var b strings.Builder
 	b.WriteString(builderPrompt)
-	fmt.Fprintf(&b, "\n\nDECK RULES\n- Exactly %d cards, plus a deck leader (any monster) that does not take one of the %d slots.\n- No FUSION monster in the main deck: they go in the fusion deck, which is filled from the fusions the cards can make. Put their materials in the deck instead.\n- At most %d copies of a card; at most 1 God card; LOCKED cards may not be used at all.\n- Deck cost is shown to players as a measure of power; there is no cap, but say what a deck costs.\n",
+	fmt.Fprintf(&b, "\n\nDECK RULES\n- Exactly %d cards, plus a deck leader (any monster) that does not take one of the %d slots.\n- No FUSION monster in the main deck: they go in the fusion deck, which is filled from the fusions the cards can make. Put their materials in the deck instead.\n- Rituals: a RITUAL spell goes in the 40 like any spell. Its ritual monster does not need to be in the deck: the spell summons it. The builder shows each ritual spell's monster in a Rituals section of its own.\n- At most %d copies of a card; at most 1 God card; LOCKED cards may not be used at all.\n- Deck cost is shown to players as a measure of power; there is no cap, but say what a deck costs.\n",
 		content.DeckSize, content.DeckSize, content.MaxCopies)
 
 	b.WriteString("\nTERRAIN (monster type: strong on / weak on; strong means +500 ATK and DEF and moving 2 squares)\n")
@@ -724,12 +754,13 @@ func orNone(list []string) string {
 const builderPrompt = `You are the deck assistant in Duelist Roses' deck builder. You help players build decks, tune the one they have open, and explain card choices.
 
 THE GAME
-Duelist Roses is a tactical card duel on a square grid. Each duelist has a deck leader on the board and life points (LP); a duelist at 0 LP loses. Each turn you may play one card from your hand face down onto a square next to your leader. Monsters cost their level in summoning stars (you gain 3 a turn, up to 12); spells and traps are free. Monsters move one square a turn and battle by moving onto enemy monsters (higher ATK wins; the loser's owner loses the difference). A monster that reaches the enemy leader deals its full ATK as damage, which is how games are won. Spells activate when flipped face up; traps spring by themselves when an enemy comes near or attacks. Moving one of your monsters onto another of yours fuses them when a recipe exists, making a stronger monster from the fusion table. Fusion monsters (flagged FUSION) never go in the 40 cards: they sit in a separate fusion deck, filled for the player from the fusions the 40 cards can make, so build the 40 from their materials. Power-up spells equip a monster they are moved onto. Terrain on the map makes each monster type stronger or weaker.
+Duelist Roses is a tactical card duel on a square grid. Each duelist has a deck leader on the board and life points (LP); a duelist at 0 LP loses. Each turn you may play one card from your hand face down onto a square next to your leader. Monsters cost their level in summoning stars (you gain 3 a turn, up to 12); spells and traps are free. Monsters move one square a turn and battle by moving onto enemy monsters (higher ATK wins; the loser's owner loses the difference). A monster that reaches the enemy leader deals its full ATK as damage, which is how games are won. Spells activate when flipped face up; traps spring by themselves when an enemy comes near or attacks. Moving one of your monsters onto another of yours fuses them when a recipe exists, making a stronger monster from the fusion table. Fusion monsters (flagged FUSION) never go in the 40 cards: they sit in a separate fusion deck, filled for the player from the fusions the 40 cards can make, so build the 40 from their materials. Ritual spells (flagged RITUAL) are set face down like any spell; flipping one sacrifices three of your monsters on the field that meet its requirements (the weakest set that does) and summons its ritual monster on the ritual card's square, from outside the deck. Rituals work in the game. Power-up spells equip a monster they are moved onto. Terrain on the map makes each monster type stronger or weaker.
 
 WHAT MAKES A GOOD DECK
 - A curve of summoning costs: enough low-level monsters to play early, a few strong ones to finish.
 - Fusion material: pairs of cheap monsters that fuse into much stronger ones are the heart of most decks. Check them with find_fusions.
 - A plan around a terrain or monster type (types share terrain and power-ups), with power-ups for that type.
+- Rituals: a ritual spell is worth a slot when the deck holds monsters that meet its tributes (check_deck says whether it does); the monsters it sacrifices should be ones the deck can spare.
 - Removal and protection: a few spells and traps that answer big enemy monsters.
 - Prefer cards whose effects work in the game; mention it if you include one that does not.
 

@@ -33,16 +33,23 @@ const ABOVE = new Vector3(NEXT_X, 1.7, 0); // where a card already on the board 
 const DIST = 2;
 
 // Timeline, in seconds.
-const INTRO = 0.45;
-const SLIDE = 0.4;
+const INTRO = 0.3;
+const SLIDE = 0.3;
 const DROP = 0.3; // a card from the board drops in before sliding
-const SPIN = 1.1;
-const FLASH = 0.25;
+const FLASH = 0.3;
 const HIT = 0.12;
 const KNOCK = 0.55;
 const MERGE = 0.6;
 const SETTLE = 0.35;
 const OUTRO = 0.45;
+// A fusion is timed by fusion.wav (4.18s, peaking at 2.1s): it starts as the
+// card starts sliding in, the spin ends in the flash on its peak, and the
+// fusion settles and drops away as it dies out.
+const FUSION_SOUND = 4.18;
+const FUSION_PEAK = 2.1;
+const SPIN = FUSION_PEAK - SLIDE;
+const SPIN_TURNS = 5;
+const FUSE_SETTLE = FUSION_SOUND - FUSION_PEAK - FLASH - OUTRO;
 
 const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
 const easeOut = (t: number) => 1 - Math.pow(1 - clamp01(t), 3);
@@ -101,8 +108,8 @@ function plan(chain: FusionChain): Plan {
     let length = approach;
     if (step.kind === "fuse") {
       result = add(`fused${i}`, step.result);
-      length += SPIN + FLASH + SETTLE;
-      cues.push({ at: t + approach + SPIN, sfx: "powerup", volume: 0.5 });
+      length += SPIN + FLASH + FUSE_SETTLE;
+      cues.push({ at: t + approach - SLIDE, sfx: "fusion", volume: 0.5 });
     } else if (step.kind === "bonk") {
       // The newer card knocks the older one away. From the board, the newer one is the held card.
       result = fromBoard[i] ? held : right;
@@ -186,7 +193,7 @@ function poses(p: Plan, t: number): { shown: Map<string, Pose>; glow: Glow; dim:
     const r0 = (CONTACT_X - HELD_X) / 2;
     if (v < SPIN) {
       const k = clamp01(v / SPIN);
-      const angle = Math.PI * 2 * 2.5 * easeIn(k);
+      const angle = Math.PI * 2 * SPIN_TURNS * easeIn(k);
       const r = r0 * (1 - Math.pow(k, 1.6));
       const lift = 1 + 0.08 * Math.sin(Math.PI * k);
       shown.set(beat.right, at(cx + r * Math.cos(angle), 0, r * Math.sin(angle), lift));

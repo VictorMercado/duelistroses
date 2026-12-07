@@ -1,5 +1,7 @@
 package engine
 
+import "slices"
+
 // Test tools for administrators. They break the rules on purpose, so a card's
 // effect can be tried without waiting to draw it. Nothing here is reachable
 // by an ordinary player: the room only calls these for an administrator, and
@@ -215,4 +217,73 @@ func (g *Game) fusionHints(s *Seat) []FusionHint {
 		}
 	}
 	return out
+}
+
+// AdminScatter tops every duelist's side of the field up to `most`
+// monsters and `most` spells or traps, drawn at random from monsters and
+// magic, each on a random free square (not a leader's, not crush terrain,
+// which would take a monster at once). Monsters stand face up, half of them
+// in defense position; spells and traps are set face down, as they would
+// be, so a trap can spring. For trying out effects that sweep the field
+// (Fairy Meteor Crush, Raigeki, Heavy Storm...).
+func (g *Game) AdminScatter(seat int, monsters, magic []int, most int) error {
+	if g.Phase != PhasePlaying {
+		return RuleError("The duel is over")
+	}
+	if len(monsters) == 0 || len(magic) == 0 {
+		return RuleError("There are no cards to place")
+	}
+	var free []Pos
+	for p := range g.Tiles {
+		if g.Board[p] == nil && g.leaderAt(p) == nil && g.Tiles[p] != TerrainCrush {
+			free = append(free, p)
+		}
+	}
+	// Map order is not random enough to rely on, nor the same every time: sort, then shuffle.
+	slices.SortFunc(free, func(a, b Pos) int {
+		if a.Y != b.Y {
+			return a.Y - b.Y
+		}
+		return a.X - b.X
+	})
+	g.rng.Shuffle(len(free), func(a, b int) { free[a], free[b] = free[b], free[a] })
+	g.emit(Event{Type: "adminTool", Seat: seat, Text: "used the test tools to scatter cards over the field"})
+	put := func(owner int, from []int, monster bool) {
+		p := free[0]
+		free = free[1:]
+		c := g.newCard(from[g.rng.Intn(len(from))], owner)
+		e := Event{Type: "summon", Seat: owner, CardID: c.ID, X: p.X, Y: p.Y}
+		if monster {
+			c.FaceDown = false
+			c.Defense = g.rng.Intn(2) == 0
+			e.Num = cardNum(c.Def.Num)
+		} else {
+			c.FaceDown = true
+		}
+		g.place(c, p)
+		g.emit(e)
+	}
+	for _, s := range g.Seats {
+		if !s.Alive {
+			continue
+		}
+		haveMonsters, haveMagic := 0, 0
+		for _, c := range g.Board {
+			if c.Owner != s.Index {
+				continue
+			}
+			if c.Def.IsMonster() {
+				haveMonsters++
+			} else {
+				haveMagic++
+			}
+		}
+		for ; haveMonsters < most && len(free) > 0; haveMonsters++ {
+			put(s.Index, monsters, true)
+		}
+		for ; haveMagic < most && len(free) > 0; haveMagic++ {
+			put(s.Index, magic, false)
+		}
+	}
+	return nil
 }

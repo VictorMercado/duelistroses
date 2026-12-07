@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { rarityProgress } from "@/const";
 import { allCards, cardArt, catalogCard, ensureCatalog } from "@/game/catalog";
 import { CardInspector } from "./CardPreview";
-import MenuTabs from "./MenuTabs";
 import { loadProfile, type DeckSummary, type DuelStats, type MatchSummary, type NamedTally, type Profile, type Tally } from "@/net/api";
 import { watchReplay } from "@/net/replay";
 import { useMenuStore } from "@/stores/menuStore";
@@ -58,10 +57,8 @@ export default function ProfilePage() {
   if (!token) return null;
 
   return (
-    <div className="absolute inset-0 z-40 overflow-y-auto overscroll-contain bg-black/60 p-3 pt-[max(3.5rem,calc(env(safe-area-inset-top)+3rem))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] font-mono text-white">
+    <div className="pointer-events-auto absolute inset-0 overflow-y-auto overscroll-contain bg-black/60 p-3 pt-(--menu-top) pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] font-mono text-white">
       <div className="mx-auto flex max-w-4xl flex-col gap-3">
-        {/* The menu's tab bar: here on phones and tablets, at the top centre on large screens. */}
-        <MenuTabs />
         <header className="flex flex-wrap items-center gap-2">
           {profileName && <button className={ghost} onClick={() => showProfile()}>My profile</button>}
           {isAdmin && <button className={ghost} onClick={() => setScreen("admin")}>🛡️ Admin</button>}

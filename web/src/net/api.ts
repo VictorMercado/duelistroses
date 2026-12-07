@@ -109,7 +109,7 @@ export const serverConfig = () => request<ServerConfig>(`${GAME_URL}/api/config`
 export const listRooms = () => request<RoomInfo[]>(`${GAME_URL}/api/rooms`);
 /** Duels in progress where we hold a seat, public or private. */
 export const mySeatedRooms = (token: string) => request<RoomInfo[]>(`${GAME_URL}/api/rooms/mine`, {}, token);
-export const createRoom = (token: string, options: { id?: string; mode: string; seats: string[]; size?: number; mapId?: string; lobby?: boolean; private?: boolean; /** An administrator's sandbox (they play both seats); the server ignores mode and seats. */ sandbox?: boolean; }) =>
+export const createRoom = (token: string, options: { id?: string; mode: string; seats: string[]; seatDecks?: string[]; size?: number; mapId?: string; lobby?: boolean; private?: boolean; /** An administrator's sandbox (they play both seats); the server ignores mode and seats. */ sandbox?: boolean; }) =>
   request<RoomInfo>(`${GAME_URL}/api/rooms`, post(options), token);
 
 // --- game server: administration ---
@@ -273,7 +273,7 @@ export const retryScoutedAssets = (token: string, id: number) =>
   request<void>(`${GAME_URL}/api/admin/scout/${id}/assets`, { method: 'POST' }, token);
 
 // --- game server: deck assistant (Claude builds decks) ---
-export interface DeckProposal { name: string; leaderNum: number; cards: number[]; summary: string; deckCost: number; fusions: number; fusionDeck?: number[] | null; }
+export interface DeckProposal { name: string; leaderNum: number; cards: number[]; summary: string; deckCost: number; fusions: number; fusionDeck?: number[] | null; /** The ritual monsters its ritual spells summon. */ rituals?: number[] | null; }
 export interface DeckAssistantReply { session: string; model: string; text: string; proposals: DeckProposal[]; steps: string[]; }
 /** models comes only for administrators, who may pick one per conversation. */
 export const getDeckAssistant = (token: string) =>
@@ -411,6 +411,7 @@ export interface ReplayFrame {
   action?: ReplayAction;
   /** An administrator's test tool, if one made this step. */
   tool?: string;
+  label?: string;
   state: GameView;
   events?: GameEvent[];
 }

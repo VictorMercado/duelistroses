@@ -96,3 +96,28 @@ func TestRitualMigrationUpgradesAnOlderCatalog(t *testing.T) {
 		t.Errorf("the migration overwrote an edited ritual: %+v", e)
 	}
 }
+
+// A deck's rituals follow from its ritual spells, each marked with whether
+// the deck holds monsters for every tribute.
+func TestDeckRituals(t *testing.T) {
+	catalog, _, err := embeddedCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Dark Magic Ritual (853): two monsters with ATK 1500 or less and Dark Magician, for Magician of Black Chaos (78).
+	short := []int{853, 853, 60, 297}
+	rituals := catalog.Rituals(short)
+	if len(rituals) != 1 || rituals[0].Summon.Num != 78 || rituals[0].Met {
+		t.Fatalf("with one small monster: %+v", rituals)
+	}
+	if r := catalog.Rituals(append(short, 156)); !r[0].Met {
+		t.Fatal("Dark Magician, Kuriboh and Celtic Guardian should meet Dark Magic Ritual")
+	}
+	// Dark Magician cannot count as a small monster as well.
+	if r := catalog.Rituals([]int{853, 60, 60, 297}); r[0].Met {
+		t.Fatal("Dark Magician (2500 ATK) is not a monster with ATK 1500 or less")
+	}
+	if len(catalog.Rituals([]int{60, 297})) != 0 {
+		t.Fatal("a deck with no ritual spell has no rituals")
+	}
+}

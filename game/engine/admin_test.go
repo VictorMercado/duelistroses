@@ -161,3 +161,62 @@ func TestAdminSetTerrain(t *testing.T) {
 		t.Fatal("the terrain did not change")
 	}
 }
+
+func TestAdminScatter(t *testing.T) {
+	g := duel(t)
+	var monsters, magic []int
+	for num := 0; num < 1000; num++ {
+		switch d := g.Cat.Card(num); {
+		case d == nil:
+		case d.IsMonster():
+			monsters = append(monsters, num)
+		case d.Kind == KindSpell || d.Kind == KindTrap:
+			magic = append(magic, num)
+		}
+	}
+	if len(monsters) == 0 || len(magic) == 0 {
+		t.Skip("the test catalog has no monsters or no spells and traps")
+	}
+	type side struct{ monsters, magic int }
+	count := func() map[int]side {
+		n := map[int]side{}
+		for p, c := range g.Board {
+			if g.leaderAt(p) != nil || g.Tiles[p] == TerrainCrush {
+				t.Errorf("a card was placed on %v, a leader's square or crush terrain", p)
+			}
+			s := n[c.Owner]
+			if c.Def.IsMonster() {
+				s.monsters++
+				if c.FaceDown {
+					t.Errorf("monster %s was placed face down", c.Def.Name)
+				}
+			} else {
+				s.magic++
+				if !c.FaceDown {
+					t.Errorf("%s was placed face up", c.Def.Name)
+				}
+			}
+			n[c.Owner] = s
+		}
+		return n
+	}
+	if err := g.AdminScatter(0, monsters, magic, 5); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range g.Seats {
+		if got := count()[s.Index]; got.monsters != 5 || got.magic != 5 {
+			t.Errorf("seat %d has %d monsters and %d spells or traps, want 5 and 5", s.Index, got.monsters, got.magic)
+		}
+	}
+	// Again: each side is already full, so nothing more is placed.
+	before := len(g.Board)
+	if err := g.AdminScatter(0, monsters, magic, 5); err != nil {
+		t.Fatal(err)
+	}
+	if len(g.Board) != before {
+		t.Errorf("a second scatter placed %d more cards on full sides", len(g.Board)-before)
+	}
+	if g.AdminScatter(0, monsters, nil, 5) == nil {
+		t.Error("scattering with no spells or traps to pick from should be refused")
+	}
+}

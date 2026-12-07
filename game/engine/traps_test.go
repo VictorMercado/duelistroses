@@ -21,7 +21,8 @@ func TestSteppingOntoAttackTraps(t *testing.T) {
 		t.Fatal("Negate Attack is used up")
 	}
 
-	// Mirror Force: the attacking player's face-up attackers go, the rest stay.
+	// Mirror Force: every enemy monster in attack position goes, face down or
+	// not; defending monsters and the trap owner's own stay.
 	g = duel(t)
 	put(g, 35, 1, 0, 2, true)
 	att = put(g, 3, 0, 0, 1, true) // face down: flipped up by attacking
@@ -29,12 +30,13 @@ func TestSteppingOntoAttackTraps(t *testing.T) {
 	downAttack := put(g, 1, 0, -2, 0, true)
 	defending := put(g, 2, 0, 1, -1, false)
 	defending.Defense = true
+	own := put(g, 1, 1, 2, 2, false)
 	must(t, g, 0, Action{Type: ActMove, CardID: att.ID, X: 0, Y: 2})
-	if att.OnBoard || upAttack.OnBoard {
-		t.Fatal("Mirror Force destroys the attacker and its face-up attackers")
+	if att.OnBoard || upAttack.OnBoard || downAttack.OnBoard {
+		t.Fatal("Mirror Force destroys every enemy monster in attack position, face down too")
 	}
-	if !downAttack.OnBoard || !defending.OnBoard {
-		t.Fatal("Mirror Force spares face-down and defending monsters")
+	if !defending.OnBoard || !own.OnBoard {
+		t.Fatal("Mirror Force spares defending monsters and the trap owner's own")
 	}
 
 	// Mirror Wall: the walker is halved, then tramples the wall and moves on.
@@ -53,9 +55,19 @@ func TestPermanentMirrorWall(t *testing.T) {
 	wall := put(g, 36, 1, 3, 3, true)
 	first := put(g, 3, 0, 0, 2, false)
 	second := put(g, 2, 0, -1, 3, false)
+	g.TakeEvents()
 	must(t, g, 0, Action{Type: ActMove, CardID: first.ID, X: 0, Y: 3})
 	if !wall.OnBoard || wall.FaceDown || g.Seats[1].LP != 4000-1500 {
 		t.Fatalf("wall on board %v face down %v, LP %d", wall.OnBoard, wall.FaceDown, g.Seats[1].LP)
+	}
+	var weakenAmt int
+	for _, ev := range g.TakeEvents() {
+		if ev.Type == "weaken" && ev.CardID == first.ID {
+			weakenAmt = ev.Amount
+		}
+	}
+	if weakenAmt != 1500 {
+		t.Fatalf("expected Mirror Wall weaken event of 1500, got %d", weakenAmt)
 	}
 	must(t, g, 0, Action{Type: ActMove, CardID: second.ID, X: 0, Y: 3})
 	if !wall.OnBoard || g.Seats[1].LP != 4000-1500-800 {

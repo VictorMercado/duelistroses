@@ -377,7 +377,7 @@ func (g *Game) heal(seat, amount int) {
 	}
 	// Bad Reaction to Simochi: an enemy's recovery hurts instead.
 	for _, t := range g.boardCards() {
-		if g.trapReady(t, "heal", seat) && t.Def.Effect.Op == "trapBackfire" {
+		if g.trapArmed(t, "heal", seat) && t.Def.Effect.Op == "trapBackfire" && g.trapLive(t) {
 			g.springTrap(t)
 			g.damage(seat, amount, t.Def.Name, t.Owner)
 			return

@@ -14,13 +14,13 @@ export default function BeatBanner() {
     <div
       key={banner.key}
       onAnimationEnd={(e) => { if (e.target === e.currentTarget) hideBanner(); }}
-      className={`beat-banner pointer-events-none fixed inset-x-0 ${banner.high ? "top-[10%]" : "top-[38%]"} z-[56] flex flex-col items-center gap-1 px-4 font-mono`}
+      className={`beat-banner pointer-events-none fixed inset-x-0 ${banner.high ? "top-[10%]" : "top-[38%]"} z-[56] flex flex-col items-center gap-1.5 px-4 font-mono`}
       role="status"
     >
-      <p className="max-w-[80vw] truncate border bg-black/80 px-3 py-0.5 text-xs font-bold sm:text-sm" style={{ color, borderColor: color }}>
+      <p className="max-w-[85vw] truncate border bg-black/80 px-4 py-1 text-sm font-bold sm:text-base" style={{ color, borderColor: color }}>
         {banner.who}
       </p>
-      <p className="text-3xl font-black text-white sm:text-5xl" style={{ textShadow: `0 0 18px ${color}, 0 0 4px #000` }}>
+      <p className="text-4xl font-black text-white sm:text-6xl" style={{ textShadow: `0 0 18px ${color}, 0 0 4px #000` }}>
         {banner.title}
       </p>
     </div>

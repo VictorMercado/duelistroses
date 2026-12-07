@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { director } from "@/game/director";
 import { VoiceButton, VoicePanel } from "./Voice";
 import { create } from "zustand";
 import { selectCanPause, selectPerspective, useGameStore } from "@/stores/gameStore";
@@ -8,7 +9,7 @@ import { closeTilePreview, commitPicked, graveRarity, graveyardOf, handOwner, vi
 import { GLYPHS } from "@/input/actions";
 import { keyFor } from "@/input/keyboard";
 import { session } from "@/net/session";
-import { useReplaying } from "@/net/replay";
+import { openSandboxReplay, useReplaying } from "@/net/replay";
 import CardFace from "./CardFace";
 import { buttonColor, hintsFor, isGraveChoice, terrainOf, trackBarHeight, type Hint } from "@/game/hints";
 import { ASSET_URL, MONSTER_KINDS, NEGATIVE_TERRAIN, POSITIVE_TERRAIN } from "@/const";
@@ -789,17 +790,34 @@ export function PausedOverlay() {
 export function GameOver({ onLeave }: { onLeave: () => void; }) {
   const view = useGameStore((s) => s.view);
   const seat = useGameStore((s) => s.seat);
+  const sandbox = useGameStore((s) => s.sandbox);
   const perspective = useGameStore(selectPerspective);
   const room = useGameStore((s) => s.room);
   const user = useSessionStore((s) => s.user);
   // Exodia's win plays out on the board first.
   const exodia = useExodiaStore((s) => s.stage !== "idle");
+  // The last play is shown before the result: the final blow lands (its blade, hurt.wav, the leader
+  // reeling) and everything else it set off plays out first (see game/director).
+  const finished = view?.phase === "finished";
+  const [shownFor, setShownFor] = useState<typeof view>(null);
+  useEffect(() => {
+    if (!finished) { setShownFor(null); return; }
+    let live = true;
+    void director.whenIdle().then(() => { if (live) setShownFor(view); });
+    return () => { live = false; };
+  }, [finished, view]);
   if (exodia) return <ExodiaOverlay />;
-  if (!view || view.phase !== "finished") return null;
+  if (!view || !finished || shownFor !== view) return null;
   // A duel between computer players is restarted by whoever set it up.
   const canRematch = seat >= 0 || (!!room && !!user && room.seats.every((s) => s.kind === "bot") && (room.hostId === user.id || !!user.admin));
   const myTeam = view.seats[perspective]?.team;
   const title = view.winnerTeam === -1 ? "Draw" : perspective < 0 ? `Team ${view.winnerTeam + 1} wins` : view.winnerTeam === myTeam ? "Victory" : "Defeat";
+  const history = sandbox?.history;
+  const cursor = history?.cursor ?? -1;
+  const pin = history?.pin ?? -1;
+  const total = history?.steps.length ?? 0;
+  const hasPin = pin >= 0 && pin < total && pin !== cursor;
+
   return (
     // Sits high on the screen rather than centred: the free space
     // splits 1:4 above and below, so it never runs off a short screen.
@@ -808,6 +826,34 @@ export function GameOver({ onLeave }: { onLeave: () => void; }) {
       <div className="mx-4 border border-yellow-500/60 bg-zinc-900 px-6 py-8 text-center sm:px-10">
         <p className={`mb-1 text-4xl font-bold ${title === "Defeat" ? "text-rose-400" : "text-yellow-300"}`}>{title}</p>
         <p className="mb-6 text-xs text-white/60">after {view.round ?? view.turnCount} {(view.round ?? view.turnCount) === 1 ? "round" : "rounds"} · LP {view.seats.map((s) => s.lp).join(" / ")}</p>
+        {history && (
+          <div className="mb-4 flex flex-wrap justify-center gap-2 text-xs">
+            {cursor > 0 && (
+              <button
+                className="border border-fuchsia-400/60 bg-fuchsia-950/60 px-3 py-2 font-bold text-fuchsia-100 hover:border-fuchsia-300 pointer-coarse:py-2.5"
+                onClick={() => session.adminTool({ op: "rewind", num: cursor - 1 })}
+              >
+                ↩ Undo last step
+              </button>
+            )}
+            {hasPin && (
+              <button
+                className="border border-amber-400/70 bg-amber-950/60 px-3 py-2 font-bold text-amber-200 hover:border-amber-300 pointer-coarse:py-2.5"
+                onClick={() => session.adminTool({ op: "rewind", num: pin })}
+              >
+                ⏮ Back to pin (#{pin + 1})
+              </button>
+            )}
+            {total > 1 && (
+              <button
+                className="border border-white/30 bg-white/5 px-3 py-2 hover:border-white pointer-coarse:py-2.5"
+                onClick={() => void openSandboxReplay({ start: pin >= 0 && pin < total - 1 ? pin : 0, play: true })}
+              >
+                ▶ Replay events
+              </button>
+            )}
+          </div>
+        )}
         <div className="flex justify-center gap-3 text-sm">
           {canRematch && <button className="bg-green-700 px-4 py-2 font-bold hover:bg-green-600 pointer-coarse:py-3" onClick={() => session.rematch()}>Rematch</button>}
           <button className="border border-white/30 px-4 py-2 hover:border-white pointer-coarse:py-3" onClick={onLeave}>Leave</button>

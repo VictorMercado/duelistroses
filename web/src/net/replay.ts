@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { loadReplay, type ReplayDoc, type ReplayFrame } from './api';
 import { session } from './session';
+import { useGameStore } from '@/stores/gameStore';
 import { cardName, ensureCatalog } from '@/game/catalog';
 import { director } from '@/game/director';
 
@@ -9,8 +10,12 @@ const STEP_MS = 1200;
 export const SPEEDS = [0.5, 1, 2, 4] as const;
 
 interface ReplayState {
-  /** The replay being watched, '' for none. */
+  /** The replay being watched, '' for none ('sandbox' during a live sandbox replay). */
   id: string;
+  /** True when replaying the live sandbox timeline without leaving the room. */
+  sandbox: boolean;
+  /** Which frame is pinned in the sandbox timeline (-1 for none). */
+  pinIndex: number;
   doc: ReplayDoc | null;
   loading: boolean;
   error: string;
@@ -21,13 +26,13 @@ interface ReplayState {
 }
 
 /**
- * The replay player: a recorded duel (see the server's package replay) fed
- * into the game store through the session, as if a room were sending it.
- * Stepping forward plays the step's events (animations and sounds); jumping
- * anywhere else just shows the board as it was.
+ * The replay player: a recorded duel (see the server's package replay) or a
+ * live sandbox timeline fed into the game store through the session. Stepping
+ * forward plays the step's events (animations and sounds); jumping anywhere
+ * else just shows the board as it was.
  */
 export const useReplayStore = create<ReplayState>(() => ({
-  id: '', doc: null, loading: false, error: '', index: 0, playing: false, speed: 1,
+  id: '', sandbox: false, pinIndex: -1, doc: null, loading: false, error: '', index: 0, playing: false, speed: 1,
 }));
 
 /** Whether a replay is on screen: nobody to talk to, nothing to change, only things to look at. */
@@ -40,10 +45,19 @@ function stopTimer() {
   timer = null;
 }
 
+function clearSandboxReplayState() {
+  stopTimer();
+  useReplayStore.setState({ id: '', sandbox: false, pinIndex: -1, doc: null, loading: false, error: '', index: 0, playing: false });
+}
+
+session.setSandboxResetHook(() => {
+  if (useReplayStore.getState().sandbox) clearSandboxReplayState();
+});
+
 /** Opens a replay and shows its first step. */
 export async function openReplay(id: string) {
   closeReplay();
-  useReplayStore.setState({ id, loading: true, error: '', doc: null, index: 0, playing: false });
+  useReplayStore.setState({ id, sandbox: false, pinIndex: -1, loading: true, error: '', doc: null, index: 0, playing: false });
   try {
     const [doc] = await Promise.all([loadReplay(id), ensureCatalog().catch(() => { })]);
     if (useReplayStore.getState().id !== id) return; // closed, or another opened, meanwhile
@@ -57,6 +71,43 @@ export async function openReplay(id: string) {
   }
 }
 
+/**
+ * Opens an interactive replay of the live sandbox's recorded steps without
+ * disconnecting from the room. Optional `start` begins at that frame and plays
+ * forward; `step` plays the transition into a specific step right away.
+ */
+export async function openSandboxReplay(opts?: { start?: number; step?: number; play?: boolean; }) {
+  stopTimer();
+  const pinIndex = useGameStore.getState().sandbox?.history?.pin ?? -1;
+  useReplayStore.setState({ id: 'sandbox', sandbox: true, pinIndex, loading: true, error: '', doc: null, index: 0, playing: false });
+  try {
+    const [doc] = await Promise.all([session.requestSandboxReplay(), ensureCatalog().catch(() => { })]);
+    if (!useReplayStore.getState().sandbox) return;
+    if (!doc.frames?.length) throw new Error('Nothing recorded in sandbox yet');
+    useReplayStore.setState({ doc, loading: false, pinIndex: useGameStore.getState().sandbox?.history?.pin ?? pinIndex });
+    if (opts?.step !== undefined && opts.step > 0 && opts.step < doc.frames.length) {
+      show(opts.step - 1, false);
+      seek(opts.step);
+      if (opts.play) setPlaying(true);
+      return;
+    }
+    const start = Math.max(0, Math.min(doc.frames.length - 1, opts?.start ?? 0));
+    show(start, false);
+    if (opts?.play !== false && start < doc.frames.length - 1) setPlaying(true);
+  } catch (e) {
+    if (!useReplayStore.getState().sandbox) return;
+    useReplayStore.setState({ loading: false, error: (e as Error).message });
+  }
+}
+
+/** Exits sandbox replay and rewinds the live duel to the currently viewed frame. */
+export function restoreSandboxHere() {
+  const { sandbox, index } = useReplayStore.getState();
+  if (!sandbox) return;
+  clearSandboxReplayState();
+  session.adminTool({ op: 'rewind', num: index });
+}
+
 /** Opens a replay and puts it in the address bar, so the link can be shared. */
 export function watchReplay(id: string) {
   const params = new URLSearchParams(window.location.search);
@@ -65,12 +116,16 @@ export function watchReplay(id: string) {
   void openReplay(id);
 }
 
-/** Stops watching and goes back to the menu. */
+/** Stops watching and goes back to the menu (or returns to the live sandbox). */
 export function closeReplay() {
   stopTimer();
-  const was = useReplayStore.getState().id;
-  useReplayStore.setState({ id: '', doc: null, loading: false, error: '', index: 0, playing: false });
-  if (was) session.disconnect();
+  const { id, sandbox } = useReplayStore.getState();
+  useReplayStore.setState({ id: '', sandbox: false, pinIndex: -1, doc: null, loading: false, error: '', index: 0, playing: false });
+  if (sandbox) {
+    session.restoreLive();
+    return;
+  }
+  if (id) session.disconnect();
   const params = new URLSearchParams(window.location.search);
   if (params.has('replay')) {
     params.delete('replay');
@@ -84,7 +139,7 @@ function show(index: number, animate: boolean) {
   const i = Math.max(0, Math.min(doc.frames.length - 1, index));
   const frame = doc.frames[i];
   useReplayStore.setState({ index: i });
-  session.playback(i + 1, frame.state, animate ? frame.events ?? [] : []);
+  session.playback(session.nextPlaybackSeq(), frame.state, animate ? frame.events ?? [] : []);
 }
 
 /** Shows step i: the next one played out, any other one jumped to. */
@@ -149,8 +204,9 @@ export function setSpeed(speed: number) {
 /** What a step was, in words: "Alice summons Dark Magician". */
 export function describe(doc: ReplayDoc, index: number): string {
   const frame: ReplayFrame = doc.frames[index];
-  if (frame.seat < 0) return 'The duel is dealt';
+  if (frame.seat < 0) return frame.label || 'The duel is dealt';
   const who = doc.room.seats[frame.seat]?.name || `Seat ${frame.seat + 1}`;
+  if (frame.label) return `${who}: ${frame.label}`;
   if (frame.tool) return `${who} used the test tool "${frame.tool}"`;
   const a = frame.action;
   if (!a) return who;

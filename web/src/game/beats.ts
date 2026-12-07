@@ -1,4 +1,5 @@
 import type { CardView, GameEvent, GameView } from '@/net/protocol';
+import type { TerrainArea } from '@/stores/stageStore';
 import { catalogCard } from './catalog';
 
 /*
@@ -36,8 +37,10 @@ export function splitBeats(events: GameEvent[]): GameEvent[][] {
  * showed before the update (a card we predicted playing included, so it is
  * not hidden again).
  */
-export function initialStage(prior: GameView | null, next: GameView, events: GameEvent[]): { withheld: number[]; ghosts: CardView[]; } {
-  if (!prior || !events.length) return { withheld: [], ghosts: [] };
+export function initialStage(prior: GameView | null, next: GameView, events: GameEvent[]): { withheld: number[]; ghosts: CardView[]; staged: CardView[]; terrain: string[] | null; } {
+  if (!prior || !events.length) return { withheld: [], ghosts: [], staged: [], terrain: null };
+  // The ground the update reshapes keeps its old terrain until the step that changes it.
+  const reshaped = events.some((e) => e.type === 'terrain') && prior.tiles.length === next.tiles.length && prior.tiles.some((t, i) => t !== next.tiles[i]);
   const before = new Map(prior.cards.map((c) => [c.id, c]));
   const after = new Set(next.cards.map((c) => c.id));
   const withheld = new Set<number>();
@@ -48,32 +51,54 @@ export function initialStage(prior: GameView | null, next: GameView, events: Gam
     const was = before.get(e.cardId);
     if (e.type === 'destroyed' && was && !after.has(e.cardId)) ghosts.set(e.cardId, was);
   }
-  return { withheld: [...withheld], ghosts: [...ghosts.values()] };
+  const staged: CardView[] = [];
+  for (const c of next.cards) {
+    const was = before.get(c.id);
+    if (!was) continue;
+    if (was.x !== c.x || was.y !== c.y || was.defense !== c.defense || was.faceDown !== c.faceDown) {
+      staged.push({ ...was });
+    }
+  }
+  return { withheld: [...withheld], ghosts: [...ghosts.values()], staged, terrain: reshaped ? [...prior.tiles] : null };
 }
 
 /**
  * What one step changes on the staged board: the cards it summons are put
- * down, the cards it destroys are taken off (their own effects, if any, draw
- * them going), and a card it summons that a later step destroys (a fusion
+ * down, the cards it destroys are taken off (the destruction layer, game/destruction,
+ * draws them going), and a card it summons that a later step destroys (a fusion
  * crushed as it lands) is shown standing until then.
  */
-export function stageStep(step: GameEvent[], prior: GameView | null, next: GameView): { reveal: number[]; drop: number[]; add: CardView[]; flip: { id: number; num: number; }[]; } {
+export function stageStep(step: GameEvent[], prior: GameView | null, next: GameView): {
+  reveal: number[]; drop: number[]; add: CardView[];
+  flip: { id: number; num: number; }[];
+  moves: { id: number; x: number; y: number; final?: CardView; }[];
+  positions: { id: number; defense: boolean; }[];
+  land?: { tiles: string[]; areas: TerrainArea[]; };
+} {
   const before = new Set(prior?.cards.map((c) => c.id));
-  const after = new Set(next.cards.map((c) => c.id));
+  const afterMap = new Map(next.cards.map((c) => [c.id, c]));
   const reveal: number[] = [];
   const drop: number[] = [];
   const add: CardView[] = [];
   const flip: { id: number; num: number; }[] = [];
+  const moves: { id: number; x: number; y: number; final?: CardView; }[] = [];
+  const positions: { id: number; defense: boolean; }[] = [];
   for (const e of step) {
     if (e.cardId == null) continue;
     if ((e.type === 'reveal' || e.type === 'trap') && e.num != null && e.num >= 0) flip.push({ id: e.cardId, num: e.num });
+    if (e.type === 'move') moves.push({ id: e.cardId, x: e.x, y: e.y, final: afterMap.get(e.cardId) });
+    if (e.type === 'position') positions.push({ id: e.cardId, defense: afterMap.get(e.cardId)?.defense ?? false });
     if (e.type === 'summon') {
       reveal.push(e.cardId);
-      if (!after.has(e.cardId) && !before.has(e.cardId)) add.push(passing(e));
+      if (!afterMap.has(e.cardId) && !before.has(e.cardId)) add.push(passing(e));
     }
     if (e.type === 'destroyed') drop.push(e.cardId);
   }
-  return { reveal, drop, add, flip };
+  // A step that reshapes the ground (a field spell): its squares change now.
+  // An area as wide as the event's radius (a shuffle, everywhere).
+  const areas: TerrainArea[] = step.filter((e) => e.type === 'terrain')
+    .map((e) => ({ x: e.x, y: e.y, radius: e.text === 'shuffle' ? null : e.amount ?? 0 }));
+  return { reveal, drop, add, flip, moves, positions, land: areas.length ? { tiles: next.tiles, areas } : undefined };
 }
 
 /** A card that comes and goes within one update, drawn from the event that put it down. */

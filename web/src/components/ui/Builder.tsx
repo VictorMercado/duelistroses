@@ -7,13 +7,13 @@ import {
   type CatalogCard, type DeckSummary, type MapSummary,
 } from "@/net/api";
 import { useSessionStore } from "@/stores/sessionStore";
-import MenuTabs from "./MenuTabs";
 import { useMenuStore, type MenuScreen } from "@/stores/menuStore";
 import CardFace from "./CardFace";
 import { CardInspector } from "./CardPreview";
 import DeckAssistant from "./DeckAssistant";
 import { candidates, fuse, isFusionCard, makeable, MAX_FUSION_DECK, recipesFor } from "@/game/fusionDeck";
 import type { FusionMatcher } from "@/net/api";
+import { deckRituals, ritualOf, tributeLabel, type Ritual } from "@/game/ritualDeck";
 
 const DECK_SIZE = 40;
 // The deck leader has its own slot on top of the 40: 41 in all.
@@ -203,7 +203,12 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
     const cards = [...draft.cards, ...nums];
     const { fusions, added } = withNewFusions(draft.cards, cards, draft.fusions);
     setDraft((d) => ({ ...d, cards, fusions }));
-    notify(added.length ? { text: `Fusion deck: added ${names(added)}.` } : null);
+    const newRituals = [...new Set(nums)].filter((n) => !draft.cards.includes(n)).map(ritualOf).filter((r) => !!r);
+    const said = [
+      ...(added.length ? [`Fusion deck: added ${names(added)}.`] : []),
+      ...newRituals.map((r) => `Rituals: ${r.spell.name} summons ${r.summon.name}.`),
+    ];
+    notify(said.length ? { text: said.join(" ") } : null);
   };
 
   const add = (card: CatalogCard, copies = 1) => {
@@ -332,6 +337,8 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
   // The fusion deck, and which of its fusions the main deck can make now.
   const canMake = useMemo(() => new Set(makeable(draft.cards)), [draft.cards]);
   const fusionEntries = draft.fusions.map((num) => catalogCard(num)).filter((card): card is CatalogCard => !!card);
+  // The rituals: filled by the ritual spells in the main deck, saved with nothing.
+  const rituals = useMemo(() => deckRituals(draft.cards), [draft.cards]);
   // Everything in the deck, the leader's slot included: out of CAPACITY.
   const filled = draft.cards.length + (leaderCard ? 1 : 0);
   const focused = focus !== null ? catalogCard(focus) : undefined;
@@ -432,6 +439,19 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
               <span className="text-black/70">{card.atk}/{card.def}</span>
               <button className="border border-current/30 px-2 text-xs hover:border-current pointer-coarse:min-h-9 pointer-coarse:px-3" title="Take out of the fusion deck" onClick={() => remove(card.num)}>−</button>
             </div>
+          ))}
+
+          {/* Rituals: each ritual spell in the deck brings its monster, which takes no slot. */}
+          <p className="mt-3 flex items-baseline justify-between text-xs text-white/60">
+            <span><b className="text-sky-300">Rituals</b> · from the ritual spells in the deck</span>
+            <span>{rituals.length}</span>
+          </p>
+          {rituals.length === 0 && (
+            <p className="mt-1 text-[11px] text-white/45">Add a ritual spell to the deck and the monster it summons shows here. Rituals take no extra slots.</p>
+          )}
+          {rituals.map((r) => (
+            <RitualRow key={r.spell.num} ritual={r} onFocus={() => setFocus(r.summon.num)}
+              onOpen={(num) => open(num, rituals.flatMap((x) => [x.summon.num, x.spell.num]))} />
           ))}
         </div>
 
@@ -642,6 +662,7 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
           leader={leaderCard?.num}
           cards={entries.flatMap(({ card, count }) => Array<number>(count).fill(card.num))}
           fusions={draft.fusions}
+          rituals={rituals}
           filled={filled}
           cost={cost}
           onOpen={(num, list) => open(num, list)}
@@ -693,8 +714,8 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
  * first, then each copy of each card in the deck list's order. Tapping a card
  * opens it in the inspector, which sits above this.
  */
-function DeckPreview({ name, leader, cards, fusions, filled, cost, onOpen, onClose }: {
-  name: string; leader?: number; cards: number[]; fusions: number[]; filled: number; cost: number;
+function DeckPreview({ name, leader, cards, fusions, rituals, filled, cost, onOpen, onClose }: {
+  name: string; leader?: number; cards: number[]; fusions: number[]; rituals: Ritual[]; filled: number; cost: number;
   onOpen: (num: number, list: number[]) => void; onClose: () => void;
 }) {
   useEffect(() => {
@@ -702,7 +723,8 @@ function DeckPreview({ name, leader, cards, fusions, filled, cost, onOpen, onClo
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
-  const list = [...new Set(leader != null ? [leader, ...cards, ...fusions] : [...cards, ...fusions])];
+  const summoned = rituals.map((r) => r.summon.num);
+  const list = [...new Set(leader != null ? [leader, ...cards, ...fusions, ...summoned] : [...cards, ...fusions, ...summoned])];
   return (
     <div
       role="dialog"
@@ -743,6 +765,21 @@ function DeckPreview({ name, leader, cards, fusions, filled, cost, onOpen, onClo
             </div>
           </>
         )}
+        {rituals.length > 0 && (
+          <>
+            <p className="mb-2 mt-4 text-sm font-bold text-sky-300">Rituals <span className="font-normal text-white/50">· summoned by the ritual spells</span></p>
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(5.5rem,1fr))] gap-2 sm:grid-cols-[repeat(auto-fill,minmax(7rem,1fr))] lg:grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))]">
+              {rituals.map((r) => (
+                <button key={r.spell.num} className="flex flex-col gap-1 text-left hover:ring-2 hover:ring-sky-300" onClick={() => onOpen(r.summon.num, list)}
+                  title={`${r.spell.name}: sacrifice ${r.tributes.map(tributeLabel).join(", ")}`}>
+                  <CardFace num={r.summon.num} className="w-full" />
+                  <span className="truncate text-[10px] text-white/60">via {r.spell.name}</span>
+                  {!r.met && <span className="bg-black/70 px-1 text-[10px] text-yellow-300">no tributes in deck</span>}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
       </div>
     </div>
   );
@@ -768,6 +805,7 @@ interface DeckActionsProps {
 /** The deck controls under the previewed card. */
 function DeckActions({ card, fusionDeck, count, total, leader, room, position, onAdd, onRemove, onLeader, onStep, onClose }: DeckActionsProps) {
   const monster = card.kind === "monster";
+  const ritual = ritualOf(card.num);
   return (
     <div className="mt-4 flex flex-col gap-3 border-t border-white/10 pt-3 text-xs">
       <div className="flex flex-wrap gap-x-3 gap-y-1 text-white/70">
@@ -785,6 +823,11 @@ function DeckActions({ card, fusionDeck, count, total, leader, room, position, o
         <span>Deck cost <b className="text-white">{card.deckCost ?? 0}</b></span>
         {leader && <span className="text-yellow-300">♛ Deck leader</span>}
       </div>
+      {ritual && (
+        <p className="text-sky-200/80">
+          Ritual: summons <b className="text-sky-200">{ritual.summon.name}</b> ({ritual.summon.atk}/{ritual.summon.def}) by sacrificing {ritual.tributes.map(tributeLabel).join(" + ")}. It shows in the deck's Rituals and takes no extra slot.
+        </p>
+      )}
       {card.locked ? <p className="text-yellow-300/80">🔒 Locked: this card cannot be added to a deck yet.</p>
         : card.implemented === false && <p className="text-white/50">This card's effect is not available in the game yet.</p>}
 
@@ -809,6 +852,23 @@ function DeckActions({ card, fusionDeck, count, total, leader, room, position, o
         )}
         <button className={`${ghost} ml-auto`} onClick={() => { playSfx("cancel", 0.4); onClose(); }}>Cancel</button>
       </div>
+    </div>
+  );
+}
+
+/** One ritual in the deck list: the monster summoned, the spell, and what it sacrifices. */
+function RitualRow({ ritual: r, onOpen, onFocus }: { ritual: Ritual; onOpen: (num: number) => void; onFocus: () => void; }) {
+  return (
+    <div className={`mb-px flex flex-col border border-black/20 px-2 py-1 text-xs text-black ${ROW_TONES.ritual}`} onMouseEnter={onFocus}>
+      <div className="flex items-center gap-2">
+        <button className="flex-1 truncate text-left font-semibold hover:underline" title="Preview" onClick={() => onOpen(r.summon.num)}>{r.summon.name}</button>
+        {!r.met && <span className="bg-black/70 px-1 text-[10px] text-yellow-300" title="The deck has no monsters for every tribute this ritual needs">no tributes</span>}
+        <span className="text-black/70">{r.summon.atk}/{r.summon.def}</span>
+      </div>
+      <p className="truncate text-[11px] text-black/75">
+        <button className="hover:underline" title="Preview the ritual spell" onClick={() => onOpen(r.spell.num)}>{r.spell.name}</button>
+        {" · sacrifice "}{r.tributes.map(tributeLabel).join(" + ")}
+      </p>
     </div>
   );
 }
@@ -1129,9 +1189,7 @@ export default function Builder() {
   if (!token || !user) return null;
 
   return (
-    <div className={`absolute inset-0 z-40 flex flex-col gap-2 overscroll-contain bg-black/40 p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] pt-(--hud-top) font-mono text-white lg:gap-3 lg:overflow-hidden lg:p-3 lg:pr-[max(0.75rem,env(safe-area-inset-right))] lg:pt-[max(3.5rem,calc(env(safe-area-inset-top)+3rem))] ${screen === "maps" ? "overflow-y-auto" : "overflow-hidden"}`}>
-      {/* The menu's tab bar: in this column on phones and tablets, at the top centre on large screens. */}
-      <MenuTabs className="shrink-0" />
+    <div className={`pointer-events-auto absolute inset-0 flex flex-col gap-2 overscroll-contain bg-black/40 p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] pt-(--menu-top) font-mono text-white lg:gap-3 lg:overflow-hidden lg:p-3 lg:pt-(--menu-top) lg:pr-[max(0.75rem,env(safe-area-inset-right))] ${screen === "maps" ? "overflow-y-auto" : "overflow-hidden"}`}>
       <header className="flex flex-col gap-1.5 lg:flex-row lg:flex-wrap lg:items-center lg:gap-2">
         <h1 className="max-lg:hidden text-lg font-bold leading-tight text-yellow-300 lg:order-2 lg:mr-2 lg:pr-0 lg:text-xl">{screen === "maps" ? "Map editor" : "Deck builder"}</h1>
         <div className="flex items-center gap-1.5 lg:contents">

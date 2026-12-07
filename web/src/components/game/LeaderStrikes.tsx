@@ -4,15 +4,20 @@ import { Text } from "@react-three/drei";
 import { AdditiveBlending, Group, Mesh, MeshBasicMaterial, PlaneGeometry, RingGeometry } from "three";
 import { ASSET_URL, SEAT_COLORS } from "@/const";
 import { useGameStore } from "@/stores/gameStore";
-import type { GameEvent, GameView } from "@/net/protocol";
+import type { GameEvent } from "@/net/protocol";
+import { burnLanding } from "./fireballTiming";
 
 const FONT_URL = ASSET_URL + "/fonts/UtopiaStd-Subh.otf";
 const PLANE = new PlaneGeometry(1, 1);
 const RING = new RingGeometry(0.42, 0.5, 40);
+// The LP lost is drawn over everything on the board (leaders, cards, ground), never hidden behind a piece.
+const ON_TOP = 1000;
+const LABEL_MATERIAL = new MeshBasicMaterial({ transparent: true, depthTest: false, depthWrite: false, toneMapped: false });
 
-// Timeline, in seconds. A direct attack streaks from the monster to the
-// leader first; damage from anything else lands straight away.
-export const STRIKE_TRAVEL = 0.2;
+// Timeline, in seconds. A direct attack lands once the attacker's blade of
+// wind has flown to the leader (see AttackSlashes); damage from anything else
+// lands straight away.
+export const STRIKE_TRAVEL = 0.22;
 const FLASH = 0.28;
 const RINGS = 0.5;
 const NUMBER_RISE = 1.1;
@@ -21,78 +26,63 @@ const RISE_HEIGHT = 0.55;
 
 const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
 const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
-const easeIn = (t: number) => t * t;
-const reducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
 interface Strike {
   key: string;
   to: { x: number; y: number; };
-  /** The attacking monster's square, for a direct attack. */
-  from: { x: number; y: number; } | null;
+  /** Seconds until it lands: a direct attack's blade, or a burn spell's fireball, has to fly in first. */
+  wait: number;
   /** LP lost, or null when nothing got through (a trap stopped it, an ability absorbed it). */
   amount: number | null;
   color: string;
+  /** Shows the LP lost (or "Blocked") rising off the leader: only for a card's effect, or an attack stopped. */
+  label: boolean;
 }
 
 /**
  * Pairs each direct attack with the damage it did, and gives every other loss
  * of LP (battle overflow, burn spells) a strike of its own.
  */
-function strikesOf(events: GameEvent[], view: GameView | null, seq: number): Strike[] {
+function strikesOf(events: GameEvent[], seq: number): Strike[] {
   const strikes: Strike[] = [];
   const used = new Set<number>();
   events.forEach((e, i) => {
     if (e.type === "attack" && e.target === -1) {
       const hit = events.findIndex((d, j) => j > i && !used.has(j) && d.type === "damage" && d.text === "direct attack" && d.x === e.x && d.y === e.y);
       if (hit >= 0) used.add(hit);
-      const attacker = view?.cards.find((c) => c.id === e.cardId);
       strikes.push({
         key: `${seq}:${i}`,
         to: { x: e.x, y: e.y },
-        from: attacker && !reducedMotion() ? { x: attacker.x, y: attacker.y } : null,
+        wait: STRIKE_TRAVEL,
+        // The battle overlay tells what got through; only a blocked attack is spelled out here.
         amount: hit >= 0 ? events[hit].amount ?? 0 : null,
+        label: hit < 0,
         color: SEAT_COLORS[e.seat] ?? "#ffffff",
       });
     }
   });
+  const burned = burnLanding(events) ?? 0;
   events.forEach((e, i) => {
-    if (e.type !== "damage" || used.has(i)) return;
-    strikes.push({ key: `${seq}:${i}`, to: { x: e.x, y: e.y }, from: null, amount: e.amount ?? 0, color: "#ff4343" });
+    if (e.type !== "damage" || used.has(i) || e.text === "battle") return;
+    strikes.push({ key: `${seq}:${i}`, to: { x: e.x, y: e.y }, wait: burned, amount: e.amount ?? 0, color: "#ff4343", label: true });
   });
   return strikes;
 }
 
 function StrikeEffect({ strike, lift, upright, onDone }: { strike: Strike; lift: number; upright: number; onDone: () => void; }) {
-  const streak = useRef<Mesh>(null);
   const flash = useRef<Mesh>(null);
   const rings = useRef<(Mesh | null)[]>([]);
   const number = useRef<Group>(null);
   const text = useRef<{ fillOpacity: number; outlineOpacity: number; } | null>(null);
   const t = useRef(0);
   const done = useRef(false);
-  const travel = strike.from ? STRIKE_TRAVEL : 0;
+  const travel = strike.wait;
   const end = travel + NUMBER_RISE;
-
-  // The streak runs in the board's plane, from the attacker to the leader.
-  const dx = strike.from ? strike.to.x - strike.from.x : 0;
-  const dy = strike.from ? strike.to.y - strike.from.y : 0;
-  const angle = Math.atan2(dy, dx);
 
   useFrame((state, delta) => {
     if (done.current) return;
     t.current += Math.min(delta, 0.05);
     const time = t.current;
-
-    if (streak.current && strike.from) {
-      // The head flies in, the tail follows a beat behind and catches up at the leader.
-      const head = easeIn(clamp01(time / travel));
-      const tail = easeIn(clamp01((time - travel * 0.45) / travel));
-      const length = Math.max(0.001, (head - tail) * Math.hypot(dx, dy));
-      const mid = (head + tail) / 2;
-      streak.current.position.set(strike.from.x + dx * mid, strike.from.y + dy * mid, 0.45);
-      streak.current.scale.set(length, 0.14, 1);
-      streak.current.visible = head > tail;
-    }
 
     // Impact: a flash on the leader and two rings spreading out from it.
     const since = time - travel;
@@ -118,7 +108,7 @@ function StrikeEffect({ strike, lift, upright, onDone }: { strike: Strike; lift:
       const pop = since < 0.12 ? 1 + 0.6 * (1 - since / 0.12) : 1;
       number.current.scale.setScalar(pop);
       const fade = clamp01((since - (NUMBER_RISE - NUMBER_FADE)) / NUMBER_FADE);
-      // Troika reads these each frame; its material is shared by every Text, so never touch that.
+      // Troika reads these each frame; its material is shared by every label, so never touch that.
       if (text.current) { text.current.fillOpacity = 1 - fade; text.current.outlineOpacity = 1 - fade; }
     }
 
@@ -130,11 +120,6 @@ function StrikeEffect({ strike, lift, upright, onDone }: { strike: Strike; lift:
 
   return (
     <group>
-      {strike.from && (
-        <mesh ref={streak} geometry={PLANE} rotation={[0, 0, angle]} visible={false} raycast={() => null}>
-          <meshBasicMaterial color={strike.color} transparent opacity={0.95} depthWrite={false} blending={AdditiveBlending} toneMapped={false} />
-        </mesh>
-      )}
       <group position={[strike.to.x, strike.to.y, lift]}>
         <mesh ref={flash} geometry={PLANE} position={[0, 0, 0.4]} visible={false} raycast={() => null}>
           <meshBasicMaterial color="#ffffff" transparent opacity={0} depthWrite={false} blending={AdditiveBlending} toneMapped={false} />
@@ -144,7 +129,7 @@ function StrikeEffect({ strike, lift, upright, onDone }: { strike: Strike; lift:
             <meshBasicMaterial color={i === 0 ? "#ffffff" : strike.color} transparent opacity={0} depthWrite={false} blending={AdditiveBlending} toneMapped={false} />
           </mesh>
         ))}
-        <group ref={number} visible={false} rotation={[0, 0, upright]}>
+        {strike.label && <group ref={number} visible={false} rotation={[0, 0, upright]}>
           <Suspense fallback={null}>
             <Text
               ref={text as never}
@@ -156,20 +141,22 @@ function StrikeEffect({ strike, lift, upright, onDone }: { strike: Strike; lift:
               anchorX="center"
               anchorY="middle"
               position={[0, 0.25, 0]}
+              material={LABEL_MATERIAL}
+              renderOrder={ON_TOP}
               raycast={() => null}
             >
               {label}
             </Text>
           </Suspense>
-        </group>
+        </group>}
       </group>
     </group>
   );
 }
 
 /**
- * Every hit a deck leader takes shows on the board: a direct attack streaks
- * in from the monster, the leader flashes, and the LP lost rises off it. The
+ * Every hit a deck leader takes shows on the board: a direct attack lands as
+ * the attacker's blade does (see AttackSlashes), the leader flashes, and the LP lost rises off it. The
  * HUD's counter alone was easy to miss, so an attack felt like it had not
  * gone through.
  */
@@ -178,7 +165,7 @@ export default function LeaderStrikes({ liftAt, upright }: { liftAt: (x: number,
 
   useEffect(() => useGameStore.subscribe((state, previous) => {
     if (state.eventSeq === previous.eventSeq) return;
-    const fresh = strikesOf(state.lastEvents, state.view, state.eventSeq);
+    const fresh = strikesOf(state.lastEvents, state.eventSeq);
     if (fresh.length) setStrikes((current) => [...current, ...fresh]);
   }), []);
 

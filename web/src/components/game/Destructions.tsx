@@ -11,6 +11,7 @@ import { ASSET_URL } from "@/const";
 import { useGameStore } from "@/stores/gameStore";
 import { holdFlash } from "@/stores/activationStore";
 import { useUIStore } from "@/stores/uiStore";
+import { HURT_LEAD, TEAR_AT, destructionsOf, hearBlow, hearDestroyed, type Destruction } from "@/game/destruction";
 
 // The card's face, in board units (see YugiohCard).
 const CARD_W = 0.68;
@@ -24,14 +25,14 @@ const ART_RECT = [
 ];
 const PLANE = new PlaneGeometry(1, 1);
 
-// Timeline, in seconds: the card slams down, spins up, then tears and comes apart.
-const DROP = 0.22;
-const SPIN_END = 0.95;
-const TURNS = 2.2;
-const SPIN_DECAY = 4; // how fast the spin dies away once it has torn
+// Timeline, in seconds: the card settles (finishing its move, if it was moving), spins up, then shreds pixel-by-pixel while spinning.
+const DROP = 0.15;
+const SPIN_END = TEAR_AT;
+const TURNS = 0.75;
+const OMEGA = (2 * Math.PI * TURNS * 2) / (SPIN_END - DROP);
 const LIFE = 0.75; // how long a pixel lasts once torn off
 const RIP_LENGTH = 1.25; // until the last pixel has torn off
-const END = SPIN_END + RIP_LENGTH + LIFE;
+const END = SPIN_END + RIP_LENGTH + LIFE; // from the start of the animation (after the blow's HURT_LEAD)
 const REST_Z = 0.11;
 
 const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
@@ -47,32 +48,40 @@ const VERTEX = /* glsl */ `
   attribute float aSpin;
   attribute float aEdge;
   uniform float uTime;
+  uniform float uOmega;
   uniform vec2 uCell;
   uniform vec2 uCellUv;
   varying vec2 vUv;
   varying float vLife;
   varying float vEdge;
 
+  vec2 rot2(vec2 v, float a) {
+    float c = cos(a), s = sin(a);
+    return vec2(c * v.x - s * v.y, s * v.x + c * v.y);
+  }
+
   void main() {
     float t = max(uTime, 0.0);
-    // The two halves pull apart along the tear, slowly, then the pixels go.
-    float pull = smoothstep(0.0, 0.3, t) * 0.035 + t * 0.03;
-    vec3 p = vec3(aHome, 0.0);
-    p.x += aSide * pull;
     float lt = max(t - aDelay, 0.0);
     vLife = clamp(lt / ${LIFE.toFixed(2)}, 0.0, 1.0);
-    // Torn off: flung out with drag, tumbling, shrinking to nothing.
+    // Still-attached pixels keep spinning with the card; detached pixels peel off from their detach angle.
+    float attachT = lt > 0.0 ? aDelay : t;
+    float spinAngle = uOmega * attachT;
+    float pull = smoothstep(0.0, 0.35, attachT) * 0.025;
+    vec2 home = rot2(aHome + vec2(aSide * pull, 0.0), spinAngle);
+    vec3 p = vec3(home, 0.0);
+    // Torn off: flung out radially + tangentially with drag, tumbling, shrinking to nothing.
     float flight = (1.0 - exp(-2.6 * lt)) / 2.6;
-    p += aVel * flight;
+    vec2 velXY = rot2(aVel.xy + vec2(-aHome.y, aHome.x) * 0.75, spinAngle);
+    p += vec3(velXY, aVel.z) * flight;
     p.z += 0.4 * lt * lt * step(0.0, lt);
-    float angle = aSpin * lt;
+    float chipAngle = spinAngle + aSpin * lt;
     float size = 1.0 - smoothstep(0.35, 1.0, vLife);
     vec2 corner = position.xy * uCell * size;
-    corner.x *= mix(1.0, abs(cos(angle * 0.7)) * 0.8 + 0.2, step(0.0001, lt)); // a flat chip turning over
-    float c = cos(angle), s = sin(angle);
-    p.xy += vec2(c * corner.x - s * corner.y, s * corner.x + c * corner.y);
+    corner.x *= mix(1.0, abs(cos(aSpin * lt * 0.7)) * 0.8 + 0.2, step(0.0001, lt)); // a flat chip turning over
+    p.xy += rot2(corner, chipAngle);
     vUv = aUv + uv * uCellUv;
-    vEdge = aEdge * smoothstep(0.0, 0.12, t);
+    vEdge = aEdge * smoothstep(0.0, 0.15, t);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
   }
 `;
@@ -127,8 +136,9 @@ function pixelGeometry(cols: number, rows: number, seed: number): InstancedBuffe
       uv.set([col / cols, row / rows], i * 2);
       side[i] = dx < 0 ? -1 : 1;
       edge[i] = d < cw * 1.6 ? 1 : 0;
-      // The tear runs from the top down, and the pixels go from the tear outwards.
-      delay[i] = 0.18 + d * 1.25 + (CARD_H / 2 - y) * 0.28 + r(1) * 0.18;
+      // Outer corners and the jagged tear peel off first while the inner core keeps spinning.
+      const rad = Math.hypot(x / CARD_W, y / CARD_H);
+      delay[i] = Math.max(0.01, (0.72 - rad) * 0.7 + d * 0.65 + r(1) * 0.24);
       const out = 0.35 + r(2) * 0.7;
       vel.set([side[i] * out + (r(3) - 0.5) * 0.25, y * 0.6 + (r(4) - 0.5) * 0.5, 0.25 + r(5) * 0.6], i * 3);
       spin[i] = (r(6) < 0.5 ? -1 : 1) * (5 + r(7) * 10);
@@ -164,6 +174,7 @@ function Pixels({ textureUrl, fallbackUrl, templateUrl, mystery, cols, rows, see
     side: DoubleSide,
     uniforms: {
       uTime: { value: -1 },
+      uOmega: { value: OMEGA },
       uCell: { value: [CARD_W / cols, CARD_H / rows] },
       uCellUv: { value: [1 / cols, 1 / rows] },
       uTemplate: { value: template },
@@ -178,57 +189,61 @@ function Pixels({ textureUrl, fallbackUrl, templateUrl, mystery, cols, rows, see
 }
 
 /**
- * A card torn apart where it ended up. `from`: a monster crushed by crush
- * terrain walked there, so it slides in from the square it left rather than
- * slamming down from above.
+ * One destroyed card. The blow lands (hurt.wav) and it jolts; when hurt.wav
+ * ends it spins up, tears and comes apart pixel by pixel, destroyed.wav
+ * starting on that same frame. The sounds are played from this frame clock,
+ * never a timer, so they cannot drift from the animation.
  */
-interface Overflow { key: string; num?: number; x: number; y: number; seat: number; from?: { x: number; y: number; }; }
-
-/** One card with no room on the field: it spins, tears, and comes apart pixel by pixel. */
-function OverflowEffect({ overflow, facing, isEnemy, onTorn, onDone }: { overflow: Overflow; facing: number; isEnemy: boolean; onTorn: () => void; onDone: () => void; }) {
+function TearEffect({ gone, lift, facing, isEnemy, onTorn, onDone }: {
+  gone: Destruction; lift: number; facing: number; isEnemy: boolean; onTorn: () => void; onDone: () => void;
+}) {
   const lowPower = useUIStore((s) => s.lowPower);
   const spin = useRef<Group>(null);
   const cardGroup = useRef<Group>(null);
   const pixelGroup = useRef<Group>(null);
   const halo = useRef<Mesh>(null);
   const pixels = useRef<ShaderMaterial | null>(null);
-  const t = useRef(0);
+  // Counts up from -delay: below zero it stands on its square, waiting for the
+  // blow; from zero hurt.wav plays; from HURT_LEAD the destroyed animation runs.
+  const t = useRef(-gone.delay);
   const done = useRef(false);
   const wasTorn = useRef(false);
+  const struck = useRef(false);
+  const started = useRef(false);
 
   const card = useMemo(() => {
-    const preview = previewRenderCard(overflow.num ?? -1);
+    const preview = previewRenderCard(gone.num ?? -1);
     return { ...preview, isFaceDown: false, position: new Vector3(0, 0, 0) };
-  }, [overflow.num]);
-  const mystery = overflow.num === undefined;
+  }, [gone.num]);
+  const mystery = gone.num === undefined;
   // Each tear is jagged its own way, the same on every render.
-  const seed = useMemo(() => hash([...overflow.key].reduce((n, ch) => n * 31 + ch.charCodeAt(0), 7) % 9973) * 100, [overflow.key]);
+  const seed = useMemo(() => hash([...gone.key].reduce((n, ch) => n * 31 + ch.charCodeAt(0), 7) % 9973) * 100, [gone.key]);
   const setPixels = useMemo(() => (m: ShaderMaterial | null) => { pixels.current = m; }, []);
 
   useFrame((state, delta) => {
     if (done.current) return;
     t.current += Math.min(delta, 0.05);
-    const time = t.current;
+    if (t.current >= 0 && !struck.current) { struck.current = true; hearBlow(); }
+    const time = Math.max(0, t.current - HURT_LEAD);
+    if (t.current >= HURT_LEAD && !started.current) { started.current = true; hearDestroyed(); }
 
-    // Spin: winds up through the drop and the spin, then dies away while it tears.
-    const omega = (2 * Math.PI * TURNS * 2) / (SPIN_END - DROP);
+    // Spin: winds up to SPIN_END; after that Pixels carries uOmega continuously per-pixel.
     let angle: number;
     if (time < DROP) angle = 0;
     else if (time < SPIN_END) angle = 2 * Math.PI * TURNS * Math.pow((time - DROP) / (SPIN_END - DROP), 2);
-    else angle = 2 * Math.PI * TURNS + (omega / SPIN_DECAY) * (1 - Math.exp(-SPIN_DECAY * (time - SPIN_END)));
+    else angle = 2 * Math.PI * TURNS;
 
     if (spin.current) {
       spin.current.rotation.z = angle;
-      const drop = easeOut(clamp01(time / DROP));
       const rise = 0.18 * clamp01((time - DROP) / (SPIN_END - DROP));
-      const from = overflow.from;
-      spin.current.position.z = REST_Z + (from ? 0 : 0.6 * (1 - drop)) + rise;
-      // Walking onto crush terrain: the rest of its step, from the square it left.
-      const left = from ? 1 - drop : 0;
-      // A shudder as it winds up, just before it gives.
-      const shake = 0.012 * clamp01((time - SPIN_END + 0.35) / 0.35) * (time < SPIN_END ? 1 : 0);
-      spin.current.position.x = shake * Math.sin(time * 90) + (from ? (from.x - overflow.x) * left : 0);
-      spin.current.position.y = shake * Math.cos(time * 77) + (from ? (from.y - overflow.y) * left : 0);
+      spin.current.position.z = REST_Z + rise;
+      // A card that moved this step finishes its move first.
+      const left = gone.from ? 1 - easeOut(clamp01(time / DROP)) : 0;
+      // Jolted by the blow (while hurt.wav plays), then a shudder as it winds up, just before it gives.
+      const blow = t.current >= 0 && t.current < HURT_LEAD ? 0.03 * (1 - t.current / HURT_LEAD) : 0;
+      const shake = blow + 0.012 * clamp01((time - SPIN_END + 0.35) / 0.35) * (time < SPIN_END ? 1 : 0);
+      spin.current.position.x = shake * Math.sin(time * 90) + (gone.from ? (gone.from.x - gone.x) * left : 0);
+      spin.current.position.y = shake * Math.cos(time * 77) + (gone.from ? (gone.from.y - gone.y) * left : 0);
     }
 
     const torn = time >= SPIN_END;
@@ -239,7 +254,7 @@ function OverflowEffect({ overflow, facing, isEnemy, onTorn, onDone }: { overflo
 
     // A red glow underneath, pulsing faster as it spins up, gone once it tears.
     if (halo.current) {
-      const glow = clamp01((time - DROP) / 0.3) * (1 - clamp01((time - SPIN_END) / 0.4));
+      const glow = t.current < HURT_LEAD ? 0 : clamp01((time - DROP) / 0.3) * (1 - clamp01((time - SPIN_END) / 0.4));
       const pulse = 0.7 + 0.3 * Math.sin(time * (10 + 30 * clamp01(time / SPIN_END)));
       (halo.current.material as MeshBasicMaterial).opacity = 0.55 * glow * pulse;
       const grow = 1.15 + 0.35 * clamp01((time - SPIN_END) / 0.4);
@@ -251,11 +266,13 @@ function OverflowEffect({ overflow, facing, isEnemy, onTorn, onDone }: { overflo
   });
 
   return (
-    <group position={[overflow.x, overflow.y, 0]}>
+    <group position={[gone.x, gone.y, lift]}>
       <mesh ref={halo} geometry={PLANE} position={[0, 0, REST_Z - 0.01]} raycast={() => null}>
         <meshBasicMaterial color="#ff3a2a" transparent opacity={0} depthWrite={false} blending={AdditiveBlending} toneMapped={false} />
       </mesh>
-      <group ref={spin} position={[0, 0, REST_Z + 0.6]}>
+      <group ref={spin} position={[
+        gone.from ? gone.from.x - gone.x : 0, gone.from ? gone.from.y - gone.y : 0, REST_Z,
+      ]}>
         <group ref={cardGroup}>
           <Suspense fallback={null}>
             <YugiohCard card={card} facing={facing} isEnemy={isEnemy} />
@@ -280,35 +297,45 @@ function OverflowEffect({ overflow, facing, isEnemy, onTorn, onDone }: { overflo
   );
 }
 
+/** A card an effect destroys with an animation of its own (Dark Hole): nothing to draw, only heard as it goes (hurt, then destroyed). */
+function Taken({ gone, onDone }: { gone: Destruction; onDone: () => void; }) {
+  const t = useRef(-gone.delay);
+  const struck = useRef(false);
+  const done = useRef(false);
+  useFrame((state, delta) => {
+    if (done.current) return;
+    t.current += Math.min(delta, 0.05);
+    if (t.current >= 0 && !struck.current) { struck.current = true; hearBlow(); }
+    if (t.current >= HURT_LEAD) { done.current = true; hearDestroyed(); onDone(); return; }
+    state.invalidate();
+  });
+  return null;
+}
+
 /**
- * A card played with no room for it on the field (5 monsters, or 5 spells
- * and traps) lands and is destroyed at once; a strong monster that walks (or
- * is summoned) onto crush terrain is crushed. The server has already taken it
- * off the board, so this plays a stand-in tearing apart where it landed. Its
- * step comes after the card was shown landing (see game/beats).
+ * The destruction layer on the board (see game/destruction): every card the
+ * server marks destroyed spins up and tears apart where it stood, and is
+ * heard as it tears. The server has already taken it off the board, and the
+ * staged board drops it at its step (see game/beats), so this draws a
+ * stand-in. A card a board effect strikes (Raigeki, Mirror Force) stands
+ * until the blow lands; one an effect takes itself (Dark Hole) is only heard.
+ * The popups wait for each card to go.
  */
-export default function CardOverflows({ facingFor, isEnemy }: { facingFor: (seat: number) => number; isEnemy: (seat: number) => boolean; }) {
-  const [overflows, setOverflows] = useState<Overflow[]>([]);
+export default function Destructions({ liftAt, facingFor, isEnemy }: {
+  liftAt: (x: number, y: number) => number; facingFor: (seat: number) => number; isEnemy: (seat: number) => boolean;
+}) {
+  const [going, setGoing] = useState<Destruction[]>([]);
   // The popup waits for each card to tear (see holdFlash): taken as it starts, before the popup is queued.
   const holds = useRef(new Map<string, () => void>());
 
   useEffect(() => {
     const live = holds.current;
     const stop = useGameStore.subscribe((state, previous) => {
-      if (state.eventSeq === previous.eventSeq) return;
-      const fresh = state.lastEvents
-        .filter((e) => e.type === "destroyed" && (e.text === "overflow" || e.text === "crushed"))
-        .map((e, i) => {
-          // The card was shown standing before this step (see game/beats): it
-          // tears from there. A crushed monster that walked onto the crush
-          // terrain finishes its step from the square it left.
-          const was = e.text === "crushed" ? state.priorView?.cards.find((c) => c.id === e.cardId) : undefined;
-          const from = was && (was.x !== e.x || was.y !== e.y) ? { x: was.x, y: was.y } : { x: e.x, y: e.y };
-          return { key: `${state.eventSeq}:${i}`, num: e.num, x: e.x, y: e.y, seat: e.seat, from };
-        });
+      if (state.eventSeq === previous.eventSeq || !state.view) return;
+      const fresh = destructionsOf(state.lastEvents, state.view, state.priorView, `${state.eventSeq}`);
       if (!fresh.length) return;
-      for (const overflow of fresh) live.set(overflow.key, holdFlash());
-      setOverflows((current) => [...current, ...fresh]);
+      for (const gone of fresh) live.set(gone.key, holdFlash());
+      setGoing((current) => [...current, ...fresh]);
     });
     return () => { stop(); live.forEach((release) => release()); live.clear(); };
   }, []);
@@ -319,16 +346,26 @@ export default function CardOverflows({ facingFor, isEnemy }: { facingFor: (seat
 
   return (
     <>
-      {overflows.map((overflow) => (
-        <OverflowEffect
-          key={overflow.key}
-          overflow={overflow}
-          facing={facingFor(overflow.seat)}
-          isEnemy={isEnemy(overflow.seat)}
-          onTorn={() => release(overflow.key)}
+      {going.map((gone) => gone.own ? (
+        <Taken
+          key={gone.key}
+          gone={gone}
           onDone={() => {
-            release(overflow.key);
-            setOverflows((current) => current.filter((o) => o.key !== overflow.key));
+            release(gone.key);
+            setGoing((current) => current.filter((g) => g.key !== gone.key));
+          }}
+        />
+      ) : (
+        <TearEffect
+          key={gone.key}
+          gone={gone}
+          lift={liftAt(gone.x, gone.y)}
+          facing={facingFor(gone.seat)}
+          isEnemy={isEnemy(gone.seat)}
+          onTorn={() => release(gone.key)}
+          onDone={() => {
+            release(gone.key);
+            setGoing((current) => current.filter((g) => g.key !== gone.key));
           }}
         />
       ))}

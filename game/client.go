@@ -47,6 +47,36 @@ type SandboxInfo struct {
 	// Hidden shows only what the seat being played may see, as a player
 	// would: the other side's face-down cards and hand stay hidden.
 	Hidden bool `json:"hidden"`
+	// History is the sandbox's recorded timeline for time-travel and replay.
+	History *SandboxHistory `json:"history,omitempty"`
+}
+
+// SandboxStepInfo summarizes one recorded step in a sandbox's history.
+type SandboxStepInfo struct {
+	ID        int    `json:"id"`
+	Seat      int    `json:"seat"`
+	TurnCount int    `json:"turnCount"`
+	Round     int    `json:"round"`
+	Tool      string `json:"tool,omitempty"`
+	Label     string `json:"label"`
+	Summary   string `json:"summary,omitempty"`
+	Events    int    `json:"events,omitempty"`
+}
+
+// SandboxHistory is the sandbox's recorded timeline of states: which step is
+// active (Cursor), which step is bookmarked (Pin, -1 for none), and the steps.
+type SandboxHistory struct {
+	Cursor int               `json:"cursor"`
+	Pin    int               `json:"pin"`
+	Steps  []SandboxStepInfo `json:"steps"`
+}
+
+// SandboxReplay is a replay document built from the sandbox's recorded steps.
+type SandboxReplay struct {
+	V      int           `json:"v"`
+	Room   RoomInfo      `json:"room"`
+	Frames []replayFrame `json:"frames"`
+	End    replayEnd     `json:"end"`
 }
 
 // Outgoing is every message the server sends; T says which fields are set.
@@ -56,8 +86,11 @@ type Outgoing struct {
 	Seq      int            `json:"seq,omitempty"`
 	You      *Identity      `json:"you,omitempty"`
 	Room     *RoomInfo      `json:"room,omitempty"`
+	Sandbox  *SandboxInfo   `json:"sandbox,omitempty"`
+	Replay   *SandboxReplay `json:"replay,omitempty"`
 	State    *engine.View   `json:"state,omitempty"`
 	Events   []engine.Event `json:"events,omitempty"`
+	Cut      bool           `json:"cut,omitempty"`      // snap cleanly without animation (sandbox rewind)
 	Deadline int64          `json:"deadline,omitempty"` // unix ms the turn clock runs out
 	Message  string         `json:"message,omitempty"`
 	// Action is the move a bot's thought led to ("thought" messages).

@@ -43,7 +43,7 @@ export default function ActivationFlash() {
   const banner = allDestroyed && labels.size === 1 ? [...labels][0] : null;
   // Many cards shrink to fit: one row where there is room, two at most.
   const count = shown.cards.length;
-  const width = count > 4 ? "w-16 sm:w-20 lg:w-24" : count > 2 ? "w-20 sm:w-28 lg:w-32" : "w-32 sm:w-40 lg:w-48";
+  const width = count > 4 ? "w-[4.8rem] sm:w-24 lg:w-[7.2rem]" : count > 2 ? "w-24 sm:w-[8.4rem] lg:w-[9.6rem]" : "w-[9.6rem] sm:w-48 lg:w-[14.4rem]";
   // A spell or trap went off: the popup announces it, by name, and the card shines.
   const casts = shown.cards.map(castOf);
   const lead = shown.cards.find((_, i) => casts[i]);
@@ -52,16 +52,16 @@ export default function ActivationFlash() {
     <div
       key={shown.key}
       onAnimationEnd={(e) => { if (e.target === e.currentTarget) nextActivation(); }}
-      className={`${cast ? "cast-flash" : anyDestroyed ? "destroyed-flash" : "activation-flash"} pointer-events-none fixed inset-0 z-40 flex flex-col items-center justify-center gap-2 px-4 font-mono`}
+      className={`${cast ? "cast-flash" : anyDestroyed ? "destroyed-flash" : "activation-flash"} pointer-events-none fixed inset-0 z-40 flex flex-col items-center justify-center gap-2.5 px-4 font-mono`}
       role="status"
     >
       {cast && lead && (
         <div className="cast-title flex flex-col items-center text-center" style={{ color: cast.color }}>
-          <p className="max-w-[80vw] truncate text-sm font-bold text-white [text-shadow:0_0_8px_#000,0_0_2px_#000] sm:text-lg">{catalogCard(lead.num)?.name}</p>
+          <p className="max-w-[85vw] truncate text-base font-bold text-white [text-shadow:0_0_8px_#000,0_0_2px_#000] sm:text-xl">{catalogCard(lead.num)?.name}</p>
         </div>
       )}
-      {banner && <p className="text-lg font-black tracking-widest text-red-500 [text-shadow:0_0_8px_rgba(0,0,0,0.9)] sm:text-2xl">{banner}</p>}
-      <div className="flex max-w-full flex-wrap items-end justify-center gap-2 sm:gap-3">
+      {banner && <p className="text-xl font-black tracking-widest text-red-500 [text-shadow:0_0_8px_rgba(0,0,0,0.9)] sm:text-3xl">{banner}</p>}
+      <div className="flex max-w-full flex-wrap items-end justify-center gap-2.5 sm:gap-3.5">
         {shown.cards.map((card, i) => <Flashed key={i} card={card} width={width} tag={card.destroyed && !banner} cast={casts[i]} />)}
       </div>
     </div>
@@ -73,9 +73,9 @@ function Flashed({ card, width, tag, cast }: { card: FlashCard; width: string; t
   const color = SEAT_COLORS[card.seat] ?? "#ffffff";
   const destroyed = !!card.destroyed;
   return (
-    <div className={`flex flex-col items-center gap-1.5 ${width}`}>
+    <div className={`flex flex-col items-center gap-2 ${width}`}>
       <p
-        className="max-w-[40vw] truncate border bg-black/80 px-2 py-0.5 text-xs font-bold sm:px-3 sm:py-1 sm:text-sm"
+        className="max-w-[45vw] truncate border bg-black/80 px-2.5 py-1 text-sm font-bold sm:px-3.5 sm:py-1.5 sm:text-base"
         style={{ color, borderColor: color }}
       >
         {card.who}
@@ -105,7 +105,7 @@ function Flashed({ card, width, tag, cast }: { card: FlashCard; width: string; t
         )}
         {destroyed && <div className="absolute inset-0 bg-red-700/35 mix-blend-multiply" />}
         {tag && (
-          <span className="absolute inset-x-0 top-1/2 mx-auto w-fit -translate-y-1/2 -rotate-12 bg-black/80 px-1.5 py-0.5 text-[10px] font-black tracking-widest text-red-500 sm:text-xs">
+          <span className="absolute inset-x-0 top-1/2 mx-auto w-fit -translate-y-1/2 -rotate-12 bg-black/80 px-2 py-0.5 text-xs font-black tracking-widest text-red-500 sm:text-sm">
             {card.label ?? "DESTROYED"}
           </span>
         )}

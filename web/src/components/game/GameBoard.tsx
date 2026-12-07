@@ -4,24 +4,44 @@ import { useTexture } from "@react-three/drei";
 import { AdditiveBlending, BufferAttribute, BufferGeometry, CanvasTexture, Group, LinearMipmapLinearFilter, Mesh, MeshBasicMaterial, Path, PlaneGeometry, RepeatWrapping, Shape, ShapeGeometry, SRGBColorSpace, Vector2, Vector3, type Texture } from "three";
 import YugiohCard, { WarmCardFont } from "./YugiohCard";
 import SpellCastsEffect from "./SpellCasts";
-import CardOverflowsEffect from "./CardOverflows";
+import DestructionsEffect from "./Destructions";
 import RitualRitesEffect from "./RitualRites";
 import { useRitualStore } from "@/stores/ritualStore";
 import LightningEffect from "./Lightning";
+import FeatherDusterEffect from "./FeatherDuster";
+import SwordsOfRevealingLightEffect from "./SwordsOfRevealingLight";
+import HeavyStormEffect from "./HeavyStorm";
+import WidespreadRuinEffect from "./WidespreadRuin";
+import FissureEffect from "./Fissure";
+import SpellbindingEffect from "./Spellbinding";
+import MeteorsEffect from "./Meteors";
 import DarkHoleEffect from "./DarkHole";
 import MirrorForceEffect from "./MirrorForce";
+import AttackSlashesEffect from "./AttackSlashes";
 import ExodiaEffect from "./Exodia";
 import LeaderStrikesEffect, { STRIKE_TRAVEL } from "./LeaderStrikes";
+import Fireballs from "./Fireballs";
+import { burnLanding } from "./fireballTiming";
+import HealingLight from "./HealingLight";
+import TypePurge from "./TypePurge";
+import TrapJaws from "./TrapJaws";
+import MindControl from "./MindControl";
+import Revival from "./Revival";
+import CardDraw from "./CardDraw";
+import NegateBarrier from "./NegateBarrier";
+import Dimensionhole from "./Dimensionhole";
+import PowerSurge from "./PowerSurge";
 import SpyMarks from "./SpyMarks";
 import { useFusionStore } from "@/stores/fusionStore";
-import { useStageStore } from "@/stores/stageStore";
-import { ASSET_URL, SEAT_COLORS } from "@/const";
+import { endShift, useStageStore, type TerrainShift } from "@/stores/stageStore";
+import { ASSET_URL, ROSE_EMBLEMS, SEAT_COLORS } from "@/const";
 import { selectPerspective, useGameStore } from "@/stores/gameStore";
 import { useUIStore } from "@/stores/uiStore";
 import { useMenuStore } from "@/stores/menuStore";
 import { pointTile, selectionOf, useInteraction } from "@/game/interaction";
 import type { GameView, Pos, Selection } from "@/net/protocol";
 import { ease } from "@/game/motion";
+import { playSfxAlone } from "@/game/sfx";
 import { BOARD_ROTATION, displayRotation } from "@/game/orientation";
 import { cardArt, catalogCard, toRenderCard } from "@/game/catalog";
 import { useArenaView } from "@/game/arenaDisplay";
@@ -33,7 +53,11 @@ const TERRAINS = ["normal", "sogen", "forest", "wasteland", "mountain", "umi", "
 const BUILT_3D = ["labyrinth", "toon", "forest"];
 const TERRAIN_URLS = Object.fromEntries(TERRAINS.map((name) => [name, `${ASSET_URL}/terrains/${BUILT_3D.includes(name) ? `${name}_3d` : name}.png`]));
 const reducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-const EMBLEMS = [ASSET_URL + "/textures/Red_Rose_Emblem.png", ASSET_URL + "/textures/White_Rose_Emblem.png"];
+const EMBLEMS = ROSE_EMBLEMS;
+// Fetched as soon as the board's code loads, so neither the leaders on the
+// board nor the battle overlay's rose waits on them (the overlay's <img> reads
+// the same cached file).
+EMBLEMS.forEach((url) => useTexture.preload(url));
 
 const GUARD_RETRIES = 4;
 const GUARD_RETRY_MS = 1000; // doubled each time
@@ -372,11 +396,19 @@ const facingFor = (owner: number) => CARD_FACING[owner] ?? 0;
 // The effects re-render only when their props change: GameBoard re-renders on
 // every server state, and they follow the store themselves.
 const SpellCasts = memo(SpellCastsEffect);
-const CardOverflows = memo(CardOverflowsEffect);
+const Destructions = memo(DestructionsEffect);
 const RitualRites = memo(RitualRitesEffect);
 const Lightning = memo(LightningEffect);
+const FeatherDuster = memo(FeatherDusterEffect);
+const SwordsOfRevealingLight = memo(SwordsOfRevealingLightEffect);
+const HeavyStorm = memo(HeavyStormEffect);
+const WidespreadRuin = memo(WidespreadRuinEffect);
+const Fissure = memo(FissureEffect);
+const Spellbinding = memo(SpellbindingEffect);
+const Meteors = memo(MeteorsEffect);
 const DarkHole = memo(DarkHoleEffect);
 const MirrorForce = memo(MirrorForceEffect);
+const AttackSlashes = memo(AttackSlashesEffect);
 const Exodia = memo(ExodiaEffect);
 const LeaderStrikes = memo(LeaderStrikesEffect);
 
@@ -501,8 +533,9 @@ const Table = memo(function Table({ size }: { size: number; }) {
   useEffect(() => () => geometry.dispose(), [geometry]);
   return (
     <>
-      <mesh geometry={geometry} material={material} raycast={() => null} />
-      <mesh position={[0, 0, GRID_PLATE]} scale={size} geometry={SQUARE} raycast={() => null}>
+      {/* Drawn before everything else, so squares dropping through the board (TerrainShiftEffect) show over them. */}
+      <mesh geometry={geometry} material={material} raycast={() => null} renderOrder={-3} />
+      <mesh position={[0, 0, GRID_PLATE]} scale={size} geometry={SQUARE} raycast={() => null} renderOrder={-3}>
         <meshBasicMaterial color="#120a05" />
       </mesh>
     </>
@@ -533,20 +566,132 @@ const Tiles = memo(function Tiles({ layout, size }: { layout: string; size: numb
   useEffect(() => () => { if (relief !== SQUARE) relief.dispose(); }, [relief]);
   const half = Math.floor(size / 2);
   const tiles = useMemo(() => layout.split(","), [layout]);
+  // Squares a field spell is reshaping are drawn by the shift until it has played.
+  const shift = useStageStore((s) => s.shift);
+  const shifting = useMemo(() => new Set(shift?.squares.map((sq) => sq.index)), [shift]);
+  const geometryOf = useCallback((terrain: string) => tileGeometry(terrain, relief), [relief]);
 
   return (
     <>
       {tiles.map((terrain, index) => {
+        if (shifting.has(index)) return null;
         const x = (index % size) - half;
         const y = Math.floor(index / size) - half;
         return (
           // A hairline gap between squares keeps the grid readable on uniform ground.
-          <mesh key={index} geometry={terrain === "mountain" ? relief : terrain === "labyrinth" ? LABYRINTH : terrain === "toon" ? TOON : terrain === "forest" ? FOREST : SQUARE} material={materials[terrain] ?? materials.normal} scale={0.985} position={[x, y, 0]} onClick={onTap(x, y)} />
+          <mesh key={index} geometry={geometryOf(terrain)} material={materials[terrain] ?? materials.normal} scale={0.985} position={[x, y, 0]} onClick={onTap(x, y)} />
         );
       })}
+      {shift && <TerrainShiftEffect key={shift.key} shift={shift} materials={materials} geometryOf={geometryOf} />}
     </>
   );
 });
+
+const tileGeometry = (terrain: string, relief: BufferGeometry) =>
+  terrain === "mountain" ? relief : terrain === "labyrinth" ? LABYRINTH : terrain === "toon" ? TOON : terrain === "forest" ? FOREST : SQUARE;
+
+// A field spell reshaping the ground, timed to alterTerrain.wav (2.03s),
+// which plays from the shift's own clock as it starts: it builds for 0.2s
+// as the first square starts to fall, rumbles while the squares go from the
+// spell's square outwards, each dropping through the board then its new
+// terrain rising up out of it, and the last has settled by 1.75s, as the
+// rumble dies away. The shift ends with the sound.
+const SHIFT_SOUND = 2.03;
+const SHIFT_START = 0.2;
+const SHIFT_SETTLED = 1.75;
+// One square, before it is stretched to fill the time a lone square has.
+const SQUARE_FALL = 0.5;
+const SQUARE_RISE_AFTER = 0.3; // after its old square starts to fall
+const SQUARE_RISE = 0.55;
+const SHIFT_DEPTH = 1.1;
+const PIT = new MeshBasicMaterial({ color: "#000000", depthTest: false, depthWrite: false, toneMapped: false });
+const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
+/** Overshoots a little and settles. */
+const easeOutBack = (k: number) => 1 + 2.2 * Math.pow(k - 1, 3) + 1.2 * Math.pow(k - 1, 2);
+
+/**
+ * The squares a field spell reshapes: each old square drops down through the
+ * board into the dark, tumbling a little, and the new terrain rises up out of
+ * the hole and settles into place. Below the board's surface they are drawn
+ * through it (depth test off, drawn just after the table), so the squares
+ * around a hole hide all but what shows through it.
+ */
+function TerrainShiftEffect({ shift, materials, geometryOf }: {
+  shift: TerrainShift; materials: Record<string, MeshBasicMaterial>; geometryOf: (terrain: string) => BufferGeometry;
+}) {
+  const clock = useRef(0);
+  const done = useRef(false);
+  const olds = useRef<(Mesh | null)[]>([]);
+  const news = useRef<(Mesh | null)[]>([]);
+  const pits = useRef<(Mesh | null)[]>([]);
+  // Their own materials, darkened as they go down.
+  const own = useMemo(() => shift.squares.map((sq) => ({
+    from: (materials[sq.from] ?? materials.normal).clone(),
+    to: (materials[sq.to] ?? materials.normal).clone(),
+  })), [shift, materials]);
+  useEffect(() => () => own.forEach((m) => { m.from.dispose(); m.to.dispose(); }), [own]);
+  // Fitted to the sound: the squares furthest out settle as it dies away.
+  const timing = useMemo(() => {
+    const distance = shift.squares.map((sq) => Math.abs(sq.x - shift.x) + Math.abs(sq.y - shift.y));
+    const span = Math.max(...distance);
+    const window = SHIFT_SETTLED - SHIFT_START;
+    const one = SQUARE_RISE_AFTER + SQUARE_RISE;
+    // A lone square (or a ring all as far out) takes the whole time itself.
+    const stretch = span > 0 ? 1 : window / one;
+    const spread = span > 0 ? (window - one) / span : 0;
+    return {
+      delays: distance.map((d) => SHIFT_START + spread * d),
+      fall: SQUARE_FALL * stretch, riseAfter: SQUARE_RISE_AFTER * stretch, rise: SQUARE_RISE * stretch,
+    };
+  }, [shift]);
+  const { delays } = timing;
+  const heard = useRef(false);
+
+  useFrame((state, delta) => {
+    if (done.current) return;
+    // The sound starts on the shift's first frame, so the two cannot drift apart.
+    if (!heard.current) { heard.current = true; playSfxAlone("terrain"); }
+    clock.current += Math.min(delta, 0.05);
+    shift.squares.forEach((_, i) => {
+      const d = clock.current - delays[i];
+      const old = olds.current[i];
+      if (old) {
+        const k = clamp01(d / timing.fall);
+        const fall = k * k;
+        old.visible = k < 1;
+        old.position.z = -SHIFT_DEPTH * fall;
+        old.rotation.x = 0.35 * fall * (i % 2 ? 1 : -1);
+        old.rotation.y = 0.25 * fall * ((i >> 1) % 2 ? 1 : -1);
+        own[i].from.color.setScalar(1 - 0.85 * k);
+        own[i].from.depthTest = old.position.z > -0.015;
+      }
+      const rising = news.current[i];
+      const k = clamp01((d - timing.riseAfter) / timing.rise);
+      if (rising) {
+        rising.visible = d >= timing.riseAfter;
+        rising.position.z = -SHIFT_DEPTH * (1 - easeOutBack(k));
+        own[i].to.color.setScalar(0.2 + 0.8 * clamp01(k * 1.4));
+        own[i].to.depthTest = rising.position.z > -0.015;
+      }
+      const pit = pits.current[i];
+      if (pit) pit.visible = d > 0 && k < 0.75;
+    });
+    if (clock.current >= SHIFT_SOUND) { done.current = true; endShift(shift.key); return; }
+    state.invalidate(); // the board renders on demand: keep frames coming
+  });
+
+  return (
+    <>
+      {shift.squares.map((sq, i) => (
+        <group key={sq.index} position={[sq.x, sq.y, 0]}>
+          <mesh ref={(m) => { pits.current[i] = m; }} geometry={SQUARE} material={PIT} scale={0.985} position={[0, 0, -0.015]} renderOrder={-2} visible={false} raycast={() => null} />
+          <mesh ref={(m) => { olds.current[i] = m; }} geometry={geometryOf(sq.from)} material={own[i].from} scale={0.985} renderOrder={-1} raycast={() => null} />
+          <mesh ref={(m) => { news.current[i] = m; }} geometry={geometryOf(sq.to)} material={own[i].to} scale={0.985} renderOrder={-1} visible={false} onClick={onTap(sq.x, sq.y)} />
+        </group>
+      ))}
+    </>
+  );
+}
 
 /** Colour of the halo around the turn player's pieces. */
 const READY_COLOR = "#ffb300";
@@ -797,7 +942,7 @@ function Leader({ seat, x, y, lift, team, mine, spectating, active, num, facing 
     if (state.eventSeq === previous.eventSeq) return;
     const lost = state.lastEvents.filter((e) => e.type === "damage" && e.seat === seat && (e.amount ?? 0) > 0);
     if (!lost.length) return;
-    hit.current = { wait: lost.some((e) => e.text === "direct attack") ? STRIKE_TRAVEL : 0, t: 0 };
+    hit.current = { wait: lost.some((e) => e.text === "direct attack") ? STRIKE_TRAVEL : burnLanding(state.lastEvents) ?? 0, t: 0 };
     invalidate();
   }), [seat, invalidate]);
   // Placed once; after that useFrame glides it. Passing the live position would
@@ -861,7 +1006,9 @@ export default function GameBoard() {
   // Joined into a string so the selector's result only changes with the terrain.
   // With no duel on (the menu), the board is the map chosen in the lobby, or
   // an empty field of normal ground when the map is random.
-  const duelLayout = useGameStore((s) => s.view?.tiles.join(","));
+  // Ground a field spell is about to reshape keeps its old terrain until its step (see game/beats).
+  const stagedLayout = useStageStore((s) => s.terrain?.join(","));
+  const duelLayout = useGameStore((s) => (s.view ? stagedLayout ?? s.view.tiles.join(",") : undefined));
   const menuLayout = useMemo(() => backdrop?.tiles.join(",") ?? MENU_LAYOUT, [backdrop]);
   const layout = duelLayout ?? menuLayout;
   const playing = useGameStore((s) => s.view !== null);
@@ -909,15 +1056,21 @@ export default function GameBoard() {
   const layoutView = useMemo(() => (duelLayout ? { size, tiles: duelLayout.split(",") } : null), [duelLayout, size]);
   // Cards the state took away at a step still to be played: drawn where they were, out of reach.
   const ghosts = useStageStore((s) => s.ghosts);
+  const staged = useStageStore((s) => s.staged);
   const shown = useMemo(() => {
-    const live = cards.map((card, index) => ({ card, view: views?.[index] }));
-    if (!ghosts.length) return live;
     const lift = (x: number, y: number) => (layoutView ? liftAt(layoutView, x, y) : 0);
+    const stagedById = staged.length ? new Map(staged.map((s) => [s.id, s])) : null;
+    const live = cards.map((card, index) => {
+      const st = stagedById?.get(card.id);
+      if (!st) return { card, view: views?.[index] };
+      return { card: toRenderCard(st, index, lift(st.x, st.y)), view: st };
+    });
+    if (!ghosts.length) return live;
     const present = new Set(cards.map((c) => c.id));
     const extra = ghosts.filter((g) => !present.has(g.id))
       .map((g, i) => ({ card: toRenderCard(g, cards.length + i, lift(g.x, g.y)), view: undefined }));
     return [...live, ...extra];
-  }, [cards, views, ghosts, layoutView]);
+  }, [cards, views, ghosts, staged, layoutView]);
   const menuLeader = useMenuStore((s) => s.backdropLeader);
   const menuCards = useMenuStore((s) => s.backdropCards);
   const menuFusions = useMenuStore((s) => s.backdropFusions);
@@ -984,8 +1137,8 @@ export default function GameBoard() {
               </Suspense>
             </CardGuard>
             {/* The turn player's cards glow, so whose turn it is shows on the
-                board; the ones already spent or spellbound are also dimmed. */}
-            {view && view.owner === turn && (view.acted || !!view.spellbound) && (
+                board; spent cards are dimmed and any spellbound card stays tinted purple. */}
+            {view && ((view.owner === turn && view.acted) || !!view.spellbound) && (
               <Square p={view} color={view.spellbound ? "#7b2cff" : "#000000"} opacity={0.4} z={0.2 + (layoutView ? liftAt(layoutView, view.x, view.y) : 0)} />
             )}
             {view && view.owner === turn && (
@@ -1010,37 +1163,94 @@ export default function GameBoard() {
         />
       )}
 
-      {/* A card played onto a full field, torn apart where it landed. */}
+      {/* Every card the server marks destroyed, torn apart where it stood (see game/destruction). */}
       {playing && showCards && (
-        <CardOverflows facingFor={facingFor} isEnemy={isEnemyOwner} />
+        <Destructions liftAt={liftOf} facingFor={facingFor} isEnemy={isEnemyOwner} />
+      )}
+
+      {/* An attack: a blade of wind from the attacker through the monster or deck leader it attacks. */}
+      {playing && showCards && (
+        <AttackSlashes liftAt={liftOf} facingFor={facingFor} />
       )}
 
       {/* Raigeki: lightning down every square of its row and column. */}
       {playing && showCards && (
-        <Lightning
-          liftAt={liftOf}
-          facingFor={facingFor}
-          isEnemy={isEnemyOwner}
-        />
+        <Lightning liftAt={liftOf} />
+      )}
+
+      {/* Harpie's Feather Duster: sweeping feather gale down its row and column. */}
+      {playing && showCards && (
+        <FeatherDuster liftAt={liftOf} />
+      )}
+
+      {/* Swords of Revealing Light: radiant light swords descend onto enemy monsters. */}
+      {playing && showCards && (
+        <SwordsOfRevealingLight liftAt={liftOf} />
+      )}
+
+      {/* Heavy Storm: dark slate tempest & radial cyclone waves tear apart all spells/traps. */}
+      {playing && showCards && (
+        <HeavyStorm size={size} liftAt={liftOf} />
+      )}
+
+      {/* Widespread Ruin: 3×3 warning perimeter, crimson shockwave & PS2 flame plumes. */}
+      {playing && showCards && (
+        <WidespreadRuin liftAt={liftOf} />
+      )}
+
+      {/* Fissure: jagged stone chasm cracks open beneath the weakest monster. */}
+      {playing && showCards && (
+        <Fissure liftAt={liftOf} />
+      )}
+
+      {/* Spellbinding Circle (and other bind effects): arcane hexagram rings & chain pillars. */}
+      {playing && showCards && (
+        <Spellbinding liftAt={liftOf} />
+      )}
+
+      {/* Fairy Meteor Crush: meteors slam into the squares it hit. */}
+      {playing && showCards && (
+        <Meteors liftAt={liftOf} />
       )}
 
       {/* Mirror Force: blades of wind from the trap through the attacker's monsters. */}
       {playing && showCards && (
-        <MirrorForce
-          liftAt={liftOf}
-          facingFor={facingFor}
-          isEnemy={isEnemyOwner}
-        />
+        <MirrorForce liftAt={liftOf} facingFor={facingFor} />
       )}
+
+      {/* Burn spells (Hinotama, Ookazi...): a fireball arcs from the spell onto each leader it burns. */}
+      {playing && showCards && <Fireballs liftAt={liftOf} />}
+
+      {/* LP recovered: a column of healing light on the leader. */}
+      {playing && showCards && <HealingLight liftAt={liftOf} />}
+
+      {/* Warrior Elimination and the like: beams of judgement on every monster of the type. */}
+      {playing && showCards && <TypePurge liftAt={liftOf} />}
+
+      {/* Bear Trap, Eatgaboon...: steel jaws snap shut on the monster that stepped in. */}
+      {playing && showCards && <TrapJaws liftAt={liftOf} />}
+
+      {/* Change of Heart, Brain Control: a stream of light from the leader claims the monster. */}
+      {playing && showCards && <MindControl liftAt={liftOf} />}
+
+      {/* Monster Reborn, Call of the Haunted...: grave light where a card comes back. */}
+      {playing && showCards && <Revival liftAt={liftOf} />}
+
+      {/* Pot of Greed: cards spring from the spell into the player's hand. */}
+      {playing && showCards && <CardDraw liftAt={liftOf} />}
+
+      {/* Negate Attack: a dome of light stops the attacker dead. */}
+      {playing && showCards && <NegateBarrier liftAt={liftOf} />}
+
+      {/* Dimensionhole: a vortex at both ends of the leader's jump. */}
+      {playing && showCards && <Dimensionhole liftAt={liftOf} />}
+
+      {/* Limiter Removal, Riryoku...: power surging into every monster it reaches. */}
+      {playing && showCards && <PowerSurge liftAt={liftOf} />}
 
       {/* Dark Hole: the field whirls into a black hole in the middle of the board. */}
       {playing && showCards && (
-        <DarkHole
-          size={size}
-          liftAt={liftOf}
-          facingFor={facingFor}
-          isEnemy={isEnemyOwner}
-        />
+        <DarkHole size={size} liftAt={liftOf} facingFor={facingFor} isEnemy={isEnemyOwner} />
       )}
 
       {/* Exodia assembled: the Forbidden One rises over the field and obliterates the enemy. */}

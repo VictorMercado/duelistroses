@@ -15846,6 +15846,7 @@
   "text": "Fused from two different Magnet Warriors. When this card is destroyed in battle, the Magnet Warriors it was fused from come back from the Graveyard face-down in your Summoning Area.",
   "implemented": true,
   "fusion": true,
+  "ownFrame": "effect",
   "abilities": [
    {
     "op": "unfuse",

@@ -35,6 +35,7 @@ const (
 	// moves again while the last move is still being shown. Capped.
 	beatShow     = 1100 * time.Millisecond
 	chainShow    = 2500 * time.Millisecond
+	battleShow   = 2600 * time.Millisecond
 	maxShowDelay = 8 * time.Second
 	// A disconnected player's seat is played for them after this long.
 	absentGrace = 15 * time.Second
@@ -49,6 +50,7 @@ const (
 type SeatSpec struct {
 	Kind    string
 	BotKind string
+	Deck    *content.Deck
 }
 
 type Options struct {
@@ -215,10 +217,14 @@ type Room struct {
 	// The sandbox's settings (see Options.Sandbox): whether the controls
 	// follow the seat the game waits on, whether cards are free, and
 	// whether the other side's hidden cards stay hidden.
-	follow    bool
-	unlimited bool
-	hidden    bool
-	lastActor int
+	follow        bool
+	unlimited     bool
+	hidden        bool
+	lastActor     int
+	history       []sandboxStep
+	historyCursor int
+	historyPin    int
+	nextStepID    int
 
 	// How the arena display is turned (see RoomInfo.DisplayTurn).
 	displayTurn  int
@@ -234,13 +240,16 @@ func newRoom(id string, hub *Hub, opts Options, catalog *content.Catalog, botDec
 		inbox: make(chan task, 256), done: make(chan struct{}),
 		chatMuted: map[string]bool{}, voiceBanned: map[string]bool{}, banned: map[string]bool{},
 		clients: map[*Client]bool{}, rng: rand.New(rand.NewSource(time.Now().UnixNano())),
-		follow: true, unlimited: true, lastActor: -1,
+		follow: true, unlimited: true, lastActor: -1, historyCursor: -1, historyPin: -1,
 	}
 	for i, spec := range opts.Seats {
 		s := &slot{Index: i, Team: i % 2, Kind: KindHuman}
 		switch spec.Kind {
 		case KindBot:
 			r.seatBot(s, r.botKind(spec.BotKind, opts.HostAdmin))
+			if spec.Deck != nil {
+				s.deck, s.DeckName, s.leader = spec.Deck.Cards, spec.Deck.Name, spec.Deck.LeaderNum
+			}
 		case KindPuppet:
 			r.seatPuppet(s)
 		}
@@ -607,7 +616,7 @@ func (r *Room) rewatch(c *Client, seat int) {
 func (r *Room) welcome(c *Client) {
 	you := &Identity{UserID: c.User.ID, Name: c.User.Name, Seat: c.seat, Watch: r.watchedSeat(c), Admin: c.seat < 0 && (c.watch.Admin || c.watch.All), Tools: c.seat >= 0 && c.User.Admin, Display: c.watch.Display}
 	if r.opts.Sandbox && c.seat >= 0 {
-		you.Sandbox = &SandboxInfo{Follow: r.follow, Unlimited: r.unlimited, Hidden: r.hidden}
+		you.Sandbox = r.sandboxInfo()
 	}
 	c.send(r.encode(Outgoing{T: "welcome", You: you, Room: &r.info}))
 }
@@ -1116,6 +1125,11 @@ func (r *Room) start() bool {
 	r.paused, r.pausedClock = false, 0
 	if r.opts.Sandbox {
 		r.game.SetUnlimited(r.unlimited)
+		if len(r.history) == 0 {
+			r.initSandboxHistory()
+		} else {
+			r.pushSandboxHistory(-1, nil, "map", fmt.Sprintf("New %d×%d duel", r.opts.Size, r.opts.Size), nil)
+		}
 		r.lastActor = -1
 		r.followActor()
 	}
@@ -1145,6 +1159,10 @@ func (r *Room) act(seat int, a engine.Action, from *Client, ack int) {
 		}
 		return
 	}
+	var actionLabel string
+	if r.opts.Sandbox {
+		actionLabel = r.describeAction(r.game, seat, a)
+	}
 	if err := r.game.Apply(seat, a); err != nil {
 		if from != nil {
 			from.send(r.encode(Outgoing{T: "error", ID: ack, Message: err.Error()}))
@@ -1156,6 +1174,7 @@ func (r *Room) act(seat int, a engine.Action, from *Client, ack int) {
 	r.schedule() // first, so the state carries the new deadline
 	events := r.game.TakeEvents()
 	r.recordStep(seat, &a, "", events)
+	r.pushSandboxHistory(seat, &a, "", actionLabel, events)
 	r.broadcastStateAck(events, from, ack)
 	if r.game.Phase == engine.PhaseFinished {
 		r.refreshInfo()
@@ -1226,6 +1245,10 @@ func (r *Room) adminTool(c *Client, m incoming) {
 	if r.opts.Sandbox && r.sandboxTool(c, m) {
 		return
 	}
+	var toolLabel string
+	if r.opts.Sandbox {
+		toolLabel = r.describeTool(r.game, m)
+	}
 	var err error
 	switch m.Op {
 	case "give":
@@ -1253,13 +1276,20 @@ func (r *Room) adminTool(c *Client, m incoming) {
 	r.schedule()
 	events := r.game.TakeEvents()
 	r.recordStep(c.seat, nil, m.Op, events)
+	r.pushSandboxHistory(c.seat, nil, m.Op, toolLabel, events)
 	r.broadcastStateAck(events, c, m.ID)
+	if r.game.Phase == engine.PhaseFinished {
+		r.refreshInfo()
+		r.broadcastRoom()
+	}
 }
 
 // sandboxTool runs the sandbox's own controls, reporting whether m was one:
 // "control" plays another seat, "follow" turns on or off switching to the
-// seat the game waits on, "unlimited" makes cards free or not, and
-// "hidden" shows only what the seat being played may see.
+// seat the game waits on, "unlimited" makes cards free or not, "hidden"
+// shows only what the seat being played may see, "scatter" tops each side
+// of the field up to five random monsters and five spells or traps, and
+// "rewind", "pin", and "replay" control the sandbox timeline.
 func (r *Room) sandboxTool(c *Client, m incoming) bool {
 	switch m.Op {
 	case "control":
@@ -1277,12 +1307,53 @@ func (r *Room) sandboxTool(c *Client, m incoming) bool {
 	case "unlimited":
 		r.unlimited = m.On
 		r.game.SetUnlimited(m.On)
+		events := r.game.TakeEvents()
+		r.pushSandboxHistory(c.seat, nil, "unlimited", r.describeTool(r.game, m), events)
+		r.welcome(c)
+		r.epoch++
+		r.schedule()
+		r.broadcastStateAck(events, c, m.ID)
+		return true
 	case "hidden":
 		r.hidden = m.On
 	case "map":
+		beforeSize := r.game.Cfg.Size
 		if !r.sandboxMap(c, m) {
 			return true
 		}
+		events := r.game.TakeEvents()
+		if r.game.Cfg.Size == beforeSize {
+			r.pushSandboxHistory(c.seat, nil, "map", r.describeTool(r.game, m), events)
+		}
+		r.welcome(c)
+		r.epoch++
+		r.schedule()
+		r.broadcastStateAck(events, c, m.ID)
+		return true
+	case "scatter":
+		// Up to five monsters and five spells or traps a side, at random: for effects that sweep the field.
+		monsters, magic := r.scatterable()
+		if err := r.game.AdminScatter(c.seat, monsters, magic, 5); err != nil {
+			r.refuse(c, err.Error())
+			return true
+		}
+		r.tested = true
+		events := r.game.TakeEvents()
+		r.recordStep(c.seat, nil, m.Op, events)
+		r.pushSandboxHistory(c.seat, nil, "scatter", "Scatters cards", events)
+		r.epoch++
+		r.schedule()
+		r.broadcastStateAck(events, c, m.ID)
+		return true
+	case "rewind":
+		r.sandboxRewind(c, m.ID, m.Num)
+		return true
+	case "pin":
+		r.sandboxPin(c, m.Num)
+		return true
+	case "replay":
+		r.sandboxReplay(c, m.ID)
+		return true
 	default:
 		return false
 	}
@@ -1291,6 +1362,23 @@ func (r *Room) sandboxTool(c *Client, m incoming) bool {
 	r.schedule()
 	r.broadcastStateAck(r.game.TakeEvents(), c, m.ID)
 	return true
+}
+
+// scatterable are the cards the sandbox's scatter tool picks from: every
+// working monster, and every working spell and trap, a deck may hold.
+func (r *Room) scatterable() (monsters, magic []int) {
+	for _, d := range r.catalog.Defs() {
+		if d.Locked || !r.catalog.Working(d.Num) {
+			continue
+		}
+		switch {
+		case d.IsMonster():
+			monsters = append(monsters, d.Num)
+		case d.Kind == engine.KindSpell || d.Kind == engine.KindTrap:
+			magic = append(magic, d.Num)
+		}
+	}
+	return monsters, magic
 }
 
 // sandboxMap changes the sandbox's map: m.Map names a saved map, or is empty
@@ -1526,6 +1614,9 @@ func showTime(events []engine.Event) time.Duration {
 		if e.Type == "fusionChain" {
 			d += chainShow
 		}
+		if e.Type == "attack" && e.Target != 0 && e.Target != -1 {
+			d += battleShow
+		}
 	}
 	if len(beats) > 1 {
 		d += time.Duration(len(beats)-1) * beatShow
@@ -1644,43 +1735,17 @@ func (r *Room) stateFor(key int, events []engine.Event, ack int) []byte {
 
 // viewFor projects the game as one view key sees it.
 func (r *Room) viewFor(key int) engine.View {
-	var view engine.View
-	switch {
-	case key == adminView:
-		view = r.game.ViewAll()
-	case key >= sandboxView:
-		view = r.game.ViewSandbox(key - sandboxView)
-		view.Deck = r.game.DeckOf(key - sandboxView)
-		if view.Deck == nil {
-			view.Deck = []int{}
-		}
-	case key >= testerView:
-		view = r.game.ViewFor(key - testerView)
-		view.Deck = r.game.DeckOf(key - testerView)
-		if view.Deck == nil {
-			view.Deck = []int{}
-		}
-	case key >= spectatorView:
-		// A spectator sees what the side they watch sees, and can do nothing:
-		// no moves to make and no choices to answer.
-		view = r.game.ViewFor((key - spectatorView) % spectatorView)
-		view.Legal = nil
-		if view.Pending != nil {
-			view.Pending.Options = nil
-		}
-		if key >= teamView {
-			view.Hand = []engine.HandCardView{} // watching the team, not a player
-		}
-	default:
-		view = r.game.ViewFor(key)
-	}
-	return view
+	return r.viewForGame(r.game, key)
 }
 
 // encodeState encodes a view as the state message for its key; ack is the
 // id of the action it answers for the connection that sent it, else 0.
 func (r *Room) encodeState(key int, view *engine.View, events []engine.Event, ack int) []byte {
-	m := Outgoing{T: "state", Seq: r.seq, State: view, Events: hideChains(key, events), ID: ack}
+	return r.encodeStateCut(key, view, events, ack, false)
+}
+
+func (r *Room) encodeStateCut(key int, view *engine.View, events []engine.Event, ack int, cut bool) []byte {
+	m := Outgoing{T: "state", Seq: r.seq, State: view, Events: hideChains(key, events), ID: ack, Cut: cut}
 	if !r.deadline.IsZero() {
 		m.Deadline = r.deadline.UnixMilli()
 	}
@@ -1710,6 +1775,16 @@ func hideChains(key int, events []engine.Event) []engine.Event {
 	seat := handSeat(key)
 	var out []engine.Event
 	for i, e := range events {
+		// A fusion's result lands face down: only its owner sees what it is.
+		if e.Type == "fusion" {
+			if seen := e.ForViewer(seat); seen.Num != e.Num {
+				if out == nil {
+					out = append([]engine.Event(nil), events...)
+				}
+				out[i] = seen
+			}
+			continue
+		}
 		if e.Type != "fusionChain" || seat == -2 || seat == e.Seat {
 			continue
 		}
@@ -1730,6 +1805,10 @@ func (r *Room) broadcastState(events []engine.Event) { r.broadcastStateAck(event
 // projection, encoded once per seat rather than once per connection, and the
 // connection whose action caused it gets that action's id back.
 func (r *Room) broadcastStateAck(events []engine.Event, from *Client, ack int) {
+	r.broadcastStateFull(events, from, ack, false)
+}
+
+func (r *Room) broadcastStateFull(events []engine.Event, from *Client, ack int, cut bool) {
 	if r.game == nil {
 		return
 	}
@@ -1750,12 +1829,12 @@ func (r *Room) broadcastStateAck(events []engine.Event, from *Client, ack int) {
 	for c := range r.clients {
 		key := r.viewKey(c)
 		if c == from && ack != 0 {
-			c.send(r.encodeState(key, viewOf(key), events, ack))
+			c.send(r.encodeStateCut(key, viewOf(key), events, ack, cut))
 			continue
 		}
 		b, ok := cache[key]
 		if !ok {
-			b = r.encodeState(key, viewOf(key), events, 0)
+			b = r.encodeStateCut(key, viewOf(key), events, 0, cut)
 			cache[key] = b
 		}
 		c.send(b)

@@ -40,12 +40,15 @@ type Bot interface {
 // --- shared helpers for reading a view ------------------------------------
 
 type board struct {
-	o     Observation
-	half  int
-	me    engine.SeatView
-	cards map[engine.Pos]engine.CardView
-	byID  map[int]engine.CardView
-	hand  map[int]int // card id -> number
+	o           Observation
+	half        int
+	me          engine.SeatView
+	cards       map[engine.Pos]engine.CardView
+	byID        map[int]engine.CardView
+	hand        map[int]int // card id -> number
+	distLeader  []int       // walking distance to nearest enemy leader, avoiding Labyrinth
+	distMonster []int       // walking distance for monsters, also avoiding friendly leaders
+	distNoCrush []int       // walking distance for 1500+ non-immortal monsters, also avoiding Crush
 }
 
 func read(o Observation) board {
@@ -62,6 +65,9 @@ func read(o Observation) board {
 	for _, h := range o.View.Hand {
 		b.hand[h.ID] = h.Num
 	}
+	b.distLeader = b.bfsToEnemies(true, false, false)
+	b.distMonster = b.bfsToEnemies(true, false, true)
+	b.distNoCrush = b.bfsToEnemies(true, true, true)
 	return b
 }
 
@@ -105,15 +111,150 @@ func dist(a, c engine.Pos) int {
 	return dx + dy
 }
 
-// toEnemy is the walking distance from p to the nearest enemy leader.
+const unreachableDist = 99
+
+// toEnemy is the walking distance from p to the nearest enemy leader,
+// routing around Labyrinth walls.
 func (b board) toEnemy(p engine.Pos) int {
-	best := 99
+	return b.lookupDist(b.distLeader, p)
+}
+
+// toEnemyFor is the walking distance from p to the nearest enemy leader for a
+// card with def (accounting for Labyrinth, Crush, and friendly-leader blocks).
+func (b board) toEnemyFor(p engine.Pos, def *engine.CardDef) int {
+	if def == nil || !def.IsMonster() {
+		return b.toEnemy(p)
+	}
+	if entersLabyrinthDef(def) {
+		return b.manhattanToEnemy(p)
+	}
+	if def.Type != "immortal" && def.Atk >= 1500 {
+		return b.lookupDist(b.distNoCrush, p)
+	}
+	return b.lookupDist(b.distMonster, p)
+}
+
+func (b board) manhattanToEnemy(p engine.Pos) int {
+	best := unreachableDist
 	for _, s := range b.enemyLeaders() {
 		if d := dist(p, engine.Pos{X: s.LeaderX, Y: s.LeaderY}); d < best {
 			best = d
 		}
 	}
 	return best
+}
+
+func (b board) lookupDist(table []int, p engine.Pos) int {
+	if table == nil {
+		return b.manhattanToEnemy(p)
+	}
+	size := b.o.View.Size
+	x, y := p.X+b.half, p.Y+b.half
+	if x < 0 || x >= size || y < 0 || y >= size {
+		return unreachableDist
+	}
+	return table[y*size+x]
+}
+
+func (b board) bfsToEnemies(avoidLabyrinth, avoidCrush, avoidFriendlyLeaders bool) []int {
+	size := b.o.View.Size
+	if size <= 0 {
+		return nil
+	}
+	d := make([]int, size*size)
+	for i := range d {
+		d[i] = unreachableDist
+	}
+	idx := func(p engine.Pos) (int, bool) {
+		x, y := p.X+b.half, p.Y+b.half
+		if x < 0 || x >= size || y < 0 || y >= size {
+			return 0, false
+		}
+		return y*size + x, true
+	}
+	blocked := func(p engine.Pos) bool {
+		t := b.terrain(p)
+		if avoidLabyrinth && t == engine.TerrainLabyrinth {
+			return true
+		}
+		if avoidCrush && t == engine.TerrainCrush {
+			return true
+		}
+		if avoidFriendlyLeaders {
+			for _, s := range b.o.View.Seats {
+				if s.Alive && s.Team == b.me.Team && s.LeaderX == p.X && s.LeaderY == p.Y {
+					return true
+				}
+			}
+		}
+		return false
+	}
+
+	var queue []engine.Pos
+	for _, s := range b.enemyLeaders() {
+		p := engine.Pos{X: s.LeaderX, Y: s.LeaderY}
+		if i, ok := idx(p); ok && d[i] == unreachableDist {
+			d[i] = 0
+			queue = append(queue, p)
+		}
+	}
+	dirs := [4]engine.Pos{{X: 1}, {X: -1}, {Y: 1}, {Y: -1}}
+	for head := 0; head < len(queue); head++ {
+		cur := queue[head]
+		ci, _ := idx(cur)
+		nd := d[ci] + 1
+		for _, dir := range dirs {
+			next := engine.Pos{X: cur.X + dir.X, Y: cur.Y + dir.Y}
+			ni, ok := idx(next)
+			if !ok || d[ni] <= nd || blocked(next) {
+				continue
+			}
+			d[ni] = nd
+			queue = append(queue, next)
+		}
+	}
+	return d
+}
+
+func entersLabyrinthDef(def *engine.CardDef) bool {
+	if def == nil || !def.IsMonster() {
+		return false
+	}
+	if def.Effect != nil && (def.Effect.Op == "breakLabyrinth" || def.Effect.Op == "enterLabyrinth") {
+		return true
+	}
+	for _, e := range def.Abilities {
+		if e.Op == "breakLabyrinth" || e.Op == "enterLabyrinth" {
+			return true
+		}
+	}
+	return false
+}
+
+// openAroundLeader counts empty, non-Labyrinth squares in the leader's summoning ring.
+func (b board) openAroundLeader() int {
+	if b.o.View.Size <= 0 {
+		return 0
+	}
+	open := 0
+	for dx := -1; dx <= 1; dx++ {
+		for dy := -1; dy <= 1; dy++ {
+			if dx == 0 && dy == 0 {
+				continue
+			}
+			p := engine.Pos{X: b.me.LeaderX + dx, Y: b.me.LeaderY + dy}
+			if p.X < -b.half || p.X > b.half || p.Y < -b.half || p.Y > b.half {
+				continue
+			}
+			if b.terrain(p) == engine.TerrainLabyrinth || b.leaderAt(p) {
+				continue
+			}
+			if _, occ := b.cards[p]; !occ {
+				open++
+			}
+		}
+	}
+	return open
 }
 
 // def looks up a card the bot can see. Hidden cards come as engine.HiddenNum.

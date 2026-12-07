@@ -6,68 +6,15 @@ type Ctx = AudioContext;
 
 const FILES = {
   move: 'movement.wav', select: 'select.wav', blip: 'blip.wav', cant: 'youcant.wav', cancel: 'cancel.wav', infoUp: 'infoup.wav',
-  destroyed: 'destroyed.wav', spell: 'magic1.wav', trap: 'trap.wav', powerup: 'powerup.wav',
-  bind: 'paralyzepotion.wav', terrain: 'alterTerrain.wav',
+  destroyed: 'destroyed.wav', spell: 'magic1.wav', trap: 'trap.wav', powerup: 'powerup.wav', fusion: 'fusion.wav',
+  bind: 'paralyzepotion.wav', effect: 'effect.wav', terrain: 'alterTerrain.wav',
   endTurn: 'endturn.wav', cardIn: 'cardin.wav', bonk: 'cardbonk.wav', flip: 'flip.wav',
   lifePoints: 'lifepoints.wav', lifeAttack: 'fireInflictLifePoints.wav', hurt: 'hurt.wav',
+  featherDuster: 'featherDuster.wav', swordsLight: 'swordsLight.wav', heavyStorm: 'heavyStorm.wav',
+  widespreadRuin: 'widespreadRuin.wav', fissure: 'fissure.wav',
 } as const;
 
-/*
- * Sounds made on the spot with Web Audio instead of loaded from a file: the
- * wind of a slash is filtered noise swept from high to low, and the cut adds
- * a short metallic ring. They cost nothing to download.
- */
-const SYNTH = {
-  /** A blade of wind flying past: a falling whoosh. */
-  whoosh: (ctx: Ctx, out: AudioNode) => windNoise(ctx, out, 0.42, 5200, 700, 1),
-  /** The wind cutting through a card: a sharp swish and a ring. */
-  slash: (ctx: Ctx, out: AudioNode) => { windNoise(ctx, out, 0.22, 9000, 1800, 1.3); ring(ctx, out, 2600, 0.35, 0.28); ring(ctx, out, 3900, 0.18, 0.15); },
-} as const;
-
-export type Sfx = keyof typeof FILES | keyof typeof SYNTH;
-
-let noise: AudioBuffer | null = null;
-/** Band-passed white noise whose pitch falls from `from` to `to` Hz over `seconds`, struck hard and dying away. */
-function windNoise(ctx: Ctx, out: AudioNode, seconds: number, from: number, to: number, level: number) {
-  if (!noise || noise.sampleRate !== ctx.sampleRate) {
-    noise = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.6), ctx.sampleRate);
-    const data = noise.getChannelData(0);
-    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
-  }
-  const now = ctx.currentTime;
-  const source = ctx.createBufferSource();
-  source.buffer = noise;
-  const band = ctx.createBiquadFilter();
-  band.type = 'bandpass';
-  band.Q.value = 1.4;
-  band.frequency.setValueAtTime(from, now);
-  band.frequency.exponentialRampToValueAtTime(to, now + seconds);
-  const gain = ctx.createGain();
-  gain.gain.setValueAtTime(0.0001, now);
-  gain.gain.exponentialRampToValueAtTime(level, now + 0.012);
-  gain.gain.exponentialRampToValueAtTime(0.0001, now + seconds);
-  source.connect(band).connect(gain).connect(out);
-  source.start(now);
-  source.stop(now + seconds + 0.05);
-}
-
-/** A struck metal tone at `hz`, fading over `seconds`. */
-function ring(ctx: Ctx, out: AudioNode, hz: number, seconds: number, level: number) {
-  const now = ctx.currentTime;
-  const osc = ctx.createOscillator();
-  osc.type = 'triangle';
-  osc.frequency.setValueAtTime(hz, now);
-  osc.frequency.exponentialRampToValueAtTime(hz * 0.92, now + seconds);
-  const gain = ctx.createGain();
-  gain.gain.setValueAtTime(0.0001, now);
-  gain.gain.exponentialRampToValueAtTime(level, now + 0.004);
-  gain.gain.exponentialRampToValueAtTime(0.0001, now + seconds);
-  osc.connect(gain).connect(out);
-  osc.start(now);
-  osc.stop(now + seconds + 0.05);
-}
-
-const isSynth = (name: Sfx): name is keyof typeof SYNTH => name in SYNTH;
+export type Sfx = keyof typeof FILES;
 
 /**
  * Where a sound belongs, for a room with an arena display (see ScreenRole):
@@ -86,9 +33,10 @@ const isSynth = (name: Sfx): name is keyof typeof SYNTH => name in SYNTH;
 export type SfxChannel = 'field' | 'hand';
 
 const CHANNEL: Record<Sfx, SfxChannel> = {
-  move: 'field', destroyed: 'field', spell: 'field', trap: 'field', powerup: 'field', bind: 'field',
+  move: 'field', destroyed: 'field', spell: 'field', trap: 'field', powerup: 'field', fusion: 'field', bind: 'field', effect: 'field',
   terrain: 'field', endTurn: 'field', cardIn: 'field', bonk: 'field',
-  lifePoints: 'field', lifeAttack: 'field', hurt: 'field', whoosh: 'field', slash: 'field',
+  lifePoints: 'field', lifeAttack: 'field', hurt: 'field', featherDuster: 'field',
+  swordsLight: 'field', heavyStorm: 'field', widespreadRuin: 'field', fissure: 'field',
   select: 'hand', blip: 'hand', cant: 'hand', cancel: 'hand', infoUp: 'hand', flip: 'hand',
 };
 
@@ -205,18 +153,13 @@ export function playSfx(name: Sfx, volume = 0.5, channel: SfxChannel = CHANNEL[n
   playVoice(name, volume);
 }
 
+/** Plays a sound now, without its lead-in (see LEAD_IN): for a caller that times both parts itself (game/destruction). */
+export function playSfxAlone(name: Sfx, volume = 0.5) {
+  if (heardHere(CHANNEL[name])) playVoice(name, volume);
+}
+
 function playVoice(name: Sfx, volume: number) {
   const ctx = audioContext();
-  if (isSynth(name)) {
-    // Without Web Audio there is no way to make them: silence.
-    if (!ctx) return;
-    keepAwake(ctx);
-    const gain = ctx.createGain();
-    gain.gain.value = volume;
-    gain.connect(ctx.destination);
-    SYNTH[name](ctx, gain);
-    return;
-  }
   if (!ctx) { playElement(name, volume); return; }
   keepAwake(ctx);
   load(name).then((buffer) => {

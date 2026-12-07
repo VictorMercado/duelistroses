@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useGameStore } from "@/stores/gameStore";
 import { listReplays, type ReplayMeta } from "@/net/api";
-import { closeReplay, describe, seek, setPlaying, setSpeed, SPEEDS, step, stepTurn, useReplayStore, watchReplay } from "@/net/replay";
+import { closeReplay, describe, restoreSandboxHere, seek, setPlaying, setSpeed, SPEEDS, step, stepTurn, useReplayStore, watchReplay } from "@/net/replay";
 
 const ghost = " border border-white/25 px-3 py-2 text-sm hover:border-white active:border-yellow-400 disabled:opacity-40 pointer-coarse:min-h-11";
 const TEAM_TONES = ["text-rose-300", "text-sky-200"];
@@ -83,6 +83,8 @@ function liftHud(el: HTMLDivElement | null) {
 /** The replay's controls, along the bottom of the board. */
 export function ReplayBar() {
   const doc = useReplayStore((s) => s.doc);
+  const sandbox = useReplayStore((s) => s.sandbox);
+  const pinIndex = useReplayStore((s) => s.pinIndex);
   const index = useReplayStore((s) => s.index);
   const playing = useReplayStore((s) => s.playing);
   const speed = useReplayStore((s) => s.speed);
@@ -108,13 +110,20 @@ export function ReplayBar() {
   const state = doc.frames[index].state;
   const end = doc.end;
   const teams = [0, 1].map((team) => doc.room.seats.filter((s) => s.team === team).map((s) => s.name).join(" & "));
-  const outcome = index === last && end.finished ? (end.winnerTeam < 0 ? "Draw" : `${teams[end.winnerTeam]} won`) : index === last ? "The duel was never finished" : "";
+  const outcome = index === last && end.finished ? (end.winnerTeam < 0 ? "Draw" : `${teams[end.winnerTeam]} won`) : !sandbox && index === last ? "The duel was never finished" : "";
   const btn = "flex h-9 min-w-9 items-center justify-center border border-white/20 bg-black/60 px-2 text-sm hover:border-yellow-400 disabled:opacity-30 pointer-coarse:h-11 pointer-coarse:min-w-11";
 
   return (
     <div ref={liftHud} className="absolute inset-x-[max(0.375rem,env(safe-area-inset-left))] bottom-[max(0.375rem,env(safe-area-inset-bottom))] z-40 mx-auto flex flex-col gap-2 border border-white/20 bg-black/85 p-2 font-mono text-xs text-white sm:max-w-2xl">
       <div className="flex items-center gap-2">
-        <span className="shrink-0 bg-fuchsia-700/80 px-1.5 py-0.5 text-[10px] font-bold">REPLAY</span>
+        <span className={`shrink-0 px-1.5 py-0.5 text-[10px] font-bold ${sandbox ? "bg-amber-600/80" : "bg-fuchsia-700/80"}`}>
+          {sandbox ? "SANDBOX" : "REPLAY"}
+        </span>
+        {sandbox && index === pinIndex && (
+          <span className="shrink-0 border border-amber-400/60 bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-200">
+            📌 Pin
+          </span>
+        )}
         <span className="min-w-0 flex-1 truncate">{outcome || describe(doc, index)}</span>
         <span className="shrink-0 text-white/50">round {state.round ?? state.turnCount} · {index + 1}/{last + 1}</span>
       </div>
@@ -123,7 +132,7 @@ export function ReplayBar() {
         className="w-full accent-yellow-400"
         onChange={(e) => { setPlaying(false); seek(Number(e.target.value)); }}
       />
-      <div className="flex items-center gap-1">
+      <div className="flex flex-wrap items-center gap-1">
         <button className={btn} title="Previous turn (shift + ←)" disabled={index === 0} onClick={() => stepTurn(-1)}>⏮</button>
         <button className={btn} title="Previous step (←)" disabled={index === 0} onClick={() => step(-1)}>◀</button>
         <button className={`${btn} min-w-14 font-bold`} title="Play / pause (space)" onClick={() => setPlaying(!playing)}>{playing ? "⏸" : "▶"}</button>
@@ -132,7 +141,19 @@ export function ReplayBar() {
         <select className="h-9 border border-white/20 bg-black/60 px-1 pointer-coarse:h-11" value={speed} aria-label="Speed" onChange={(e) => setSpeed(Number(e.target.value))}>
           {SPEEDS.map((s) => <option key={s} value={s}>{s}×</option>)}
         </select>
-        <button className={`${btn} ml-auto`} title="Leave the replay (esc)" onClick={closeReplay}>✕ Exit</button>
+        {sandbox && pinIndex >= 0 && index !== pinIndex && (
+          <button className={btn} title="Jump to pinned step in replay" onClick={() => { setPlaying(false); seek(pinIndex); }}>📌</button>
+        )}
+        {sandbox && (
+          <button
+            className="flex h-9 items-center justify-center border border-amber-400/60 bg-amber-950/60 px-2.5 text-xs font-semibold text-amber-200 hover:border-amber-300 hover:bg-amber-900/70 pointer-coarse:h-11"
+            title="Rewind the live sandbox duel to this exact step"
+            onClick={restoreSandboxHere}
+          >
+            ↩ Restore here
+          </button>
+        )}
+        <button className={`${btn} ml-auto`} title={sandbox ? "Return to live duel (esc)" : "Leave the replay (esc)"} onClick={closeReplay}>✕ Exit</button>
       </div>
     </div>
   );

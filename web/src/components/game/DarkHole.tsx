@@ -6,6 +6,7 @@ import {
 } from "three";
 import YugiohCard from "./YugiohCard";
 import { catalogCard, previewRenderCard } from "@/game/catalog";
+import { isDestruction, registerStrikes } from "@/game/destruction";
 import { useGameStore } from "@/stores/gameStore";
 import { holdFlash } from "@/stores/activationStore";
 import { VOIDS } from "@/net/session";
@@ -17,7 +18,9 @@ import type { GameEvent } from "@/net/protocol";
  * shudders, is torn up off its square into one great whirl around the
  * board's centre, and spirals in faster and faster, tumbling and shrinking,
  * until it is swallowed. Once the last is gone the hole swells, snaps shut,
- * and a shockwave runs out over the field.
+ * and a shockwave runs out over the field. Being swallowed is how those cards
+ * are destroyed: the destruction layer (game/destruction) does not tear them
+ * apart, it only hears each one go as it is swallowed (registerStrikes, own).
  */
 
 const PLANE = new PlaneGeometry(1, 1);
@@ -109,7 +112,7 @@ function core(): CanvasTexture {
   return coreTexture;
 }
 
-interface Victim { key: string; num: number; x: number; y: number; seat: number; liftAt: number; arrive: number; spin: number; }
+interface Victim { key: string; cardId?: number; num: number; x: number; y: number; seat: number; liftAt: number; arrive: number; spin: number; }
 interface Vortex { key: string; victims: Victim[]; collapse: number; end: number; }
 
 /** One card dragged into the hole. */
@@ -320,23 +323,29 @@ function vortexOf(events: GameEvent[], key: string): Vortex | null {
   if (!spell) return null;
   // A counter trap negated it: no hole.
   if (events.some((e) => e.type === "destroyed" && e.text === "negated" && e.cardId === spell.cardId)) return null;
-  const gone = events.filter((e) => e.type === "destroyed" && e.cardId !== spell.cardId && e.text !== "used"
-    && e.text !== "returned" && e.text !== "absorbed");
+  const gone = events.filter((e) => isDestruction(e) && e.cardId !== spell.cardId);
   const fast = reducedMotion();
   const far = Math.max(1, ...gone.map((e) => Math.hypot(e.x, e.y)));
   const victims: Victim[] = gone.map((e, i) => {
     const out = Math.hypot(e.x, e.y) / far;
+    // Jitter from the card's id, so the destruction layer works out the same times (see registerStrikes below).
+    const jitter = (n: number) => ((((e.cardId ?? i) + 1) * n) % 997) / 997;
     return {
-      key: `${key}:${i}`, num: e.num ?? -1, x: e.x, y: e.y, seat: e.seat,
-      liftAt: LIFT_FROM + (fast ? 0 : Math.random() * LIFT_STAGGER),
+      key: `${key}:${i}`, cardId: e.cardId, num: e.num ?? -1, x: e.x, y: e.y, seat: e.seat,
+      liftAt: LIFT_FROM + (fast ? 0 : jitter(613) * LIFT_STAGGER),
       // The nearest go in first; a little jitter so they never go in together.
-      arrive: ARRIVE_FROM + (fast ? 0 : out * ARRIVE_SPREAD + Math.random() * 0.08),
-      spin: Math.random() < 0.5 ? -1 : 1,
+      arrive: ARRIVE_FROM + (fast ? 0 : out * ARRIVE_SPREAD + jitter(389) * 0.08),
+      spin: jitter(211) < 0.5 ? -1 : 1,
     };
   });
   const collapse = victims.length ? Math.max(...victims.map((v) => v.arrive)) + 0.05 : ARRIVE_FROM - 0.3;
   return { key, victims, collapse, end: collapse + COLLAPSE + AFTER };
 }
+
+// The hole draws its cards' end itself: each is destroyed as it is swallowed.
+registerStrikes("darkHole", (events) => new Map(
+  (vortexOf(events, "")?.victims ?? []).filter((v) => v.cardId != null).map((v) => [v.cardId!, { at: v.arrive, own: true }]),
+));
 
 /** The black hole on the board for every Dark Hole cast. */
 export default function DarkHole({ size, liftAt, facingFor, isEnemy }: {

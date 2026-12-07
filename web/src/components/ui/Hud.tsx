@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { selectCanPause, selectPerspective, useGameStore } from "@/stores/gameStore";
+import { useStageStore } from "@/stores/stageStore";
 import { session } from "@/net/session";
 import { useReplaying } from "@/net/replay";
 import { useUIStore } from "@/stores/uiStore";
@@ -88,7 +89,8 @@ function SeatPanel({ s, align }: { s: SeatView; align: "left" | "right"; }) {
   const active = view.turn === s.index && view.phase === "playing";
   const friendly = s.team === homeTeam;
   const mine = s.index === seat;
-  const life = useLifePoints(s.lp);
+  const lpOverride = useStageStore((st) => st.lpOverrides?.[s.index]);
+  const life = useLifePoints(lpOverride ?? s.lp);
   const onField = view.cards.reduce((n, c) => n + (c.owner === s.index ? 1 : 0), 0);
   const leader = s.leaderNum >= 0 ? catalogCard(s.leaderNum) : undefined;
   const right = align === "right";

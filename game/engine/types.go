@@ -412,7 +412,10 @@ type Event struct {
 	Seat   int    `json:"seat"`
 	CardID int    `json:"cardId,omitempty"`
 	Num    *int   `json:"num,omitempty"`
-	Target int    `json:"target,omitempty"`
+	Target        int    `json:"target,omitempty"`
+	TargetNum     *int   `json:"targetNum,omitempty"`
+	TargetAmount  *int   `json:"targetAmount,omitempty"`
+	TargetDefense bool   `json:"targetDefense,omitempty"`
 	X      int    `json:"x"`
 	Y      int    `json:"y"`
 	Amount int    `json:"amount,omitempty"`
@@ -425,6 +428,18 @@ type Event struct {
 	// that card crushed by its terrain. Events of one step share a number;
 	// the numbers only grow. 0 is an event from before beats existed.
 	Beat int `json:"beat,omitempty"`
+	// ownerOnly: Num names a face-down card for its owner (Seat) alone; every
+	// other view gets the event without it (see Event.ForViewer).
+	ownerOnly bool
+}
+
+// ForViewer is the event as a seat may see it: a card only its owner knows
+// loses its number for everyone else. viewer -2 sees everything.
+func (e Event) ForViewer(viewer int) Event {
+	if e.ownerOnly && viewer != e.Seat && viewer != -2 {
+		e.Num = nil
+	}
+	return e
 }
 
 // Material is a card fused into a fusion monster: its number and the seat

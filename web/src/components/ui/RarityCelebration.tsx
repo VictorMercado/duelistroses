@@ -1,17 +1,16 @@
 import { useEffect } from "react";
 import CardFace from "./CardFace";
+import { playSfx } from "@/game/sfx";
 import { rarityInfo } from "@/const";
 import { catalogCard } from "@/game/catalog";
-import { useActivationStore } from "@/stores/activationStore";
 import { nextRarity, useRarityStore } from "@/stores/rarityStore";
 
 /**
- * "Rarity up!": a monster crossed a rarity threshold by destroying a monster
- * or finishing off a deck leader. Its card rises in the middle of the screen
- * at its new rarity, with light rays and a burst of sparks in the rarity's
- * colour, for about three seconds. It never blocks the duel (no pointer
- * events) and waits for the kill's own popup (ActivationFlash) to clear, so
- * the destroyed card shows first and the reward after.
+ * "Rarity up!", back in the lobby: each card of ours that reached a new
+ * rarity in the duel (by destroying a monster or finishing off a deck leader)
+ * rises in the middle of the screen at its new rarity, with light rays and a
+ * burst of sparks in the rarity's colour, about three seconds each, one after
+ * another. It never blocks the lobby (no pointer events).
  */
 
 // Sparks flying out of the card: angle (deg), distance (vmin), delay (s), size (rem).
@@ -22,10 +21,10 @@ const SPARKS = Array.from({ length: 14 }, (_, i) => {
 
 export default function RarityCelebration() {
   const shown = useRarityStore((s) => s.queue[0]);
-  const flashing = useActivationStore((s) => s.queue.length > 0);
-  // Leaving the duel drops whatever was still waiting.
-  useEffect(() => () => useRarityStore.setState({ queue: [] }), []);
-  if (!shown || flashing) return null;
+  // Each card is heard as it rises.
+  const playing = shown?.key;
+  useEffect(() => { if (playing != null) playSfx("powerup"); }, [playing]);
+  if (!shown) return null;
 
   const rarity = rarityInfo(shown.rarity);
   const name = catalogCard(shown.num)?.name ?? "A card";
@@ -37,7 +36,7 @@ export default function RarityCelebration() {
       className="rarity-celebration pointer-events-none fixed inset-0 z-40 flex flex-col items-center justify-center gap-3 px-4 font-mono"
       style={style}
       role="status"
-      aria-label={`${shown.mine ? "Your" : `${shown.who}'s`} ${name} is now ${rarity.name}`}
+      aria-label={`Your ${name} is now ${rarity.name}`}
     >
       <div className="rarity-vignette absolute inset-0" />
       <p className="rarity-title relative text-2xl font-black tracking-[0.2em] text-white sm:text-4xl">RARITY UP!</p>
@@ -64,7 +63,7 @@ export default function RarityCelebration() {
       <div className="rarity-name relative flex flex-col items-center gap-1 text-center">
         <p className="text-xl font-black tracking-widest sm:text-3xl" style={{ color: rarity.color }}>{rarity.name.toUpperCase()}</p>
         <p className="max-w-[85vw] truncate text-xs text-white/85 [text-shadow:0_0_6px_#000] sm:text-sm">
-          {shown.mine ? `Your ${name} earned a new rarity!` : `${shown.who}'s ${name} earned a new rarity`}
+          {`Your ${name} earned a new rarity!`}
         </p>
       </div>
     </div>

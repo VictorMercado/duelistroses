@@ -135,4 +135,10 @@ export const useUIStore = create<UIState>()(persist((set) => ({
   setShowDevTools: (show) => set({ showDevTools: show }),
 }), {
   name: 'ui-storage',
+  // Version 1: the FPS counter is off unless chosen in Settings, so it starts off once for everyone.
+  version: 1,
+  migrate: (saved, version) => {
+    const state = (saved ?? {}) as Partial<UIState>;
+    return (version < 1 ? { ...state, showFPS: false } : state) as UIState;
+  },
 }));

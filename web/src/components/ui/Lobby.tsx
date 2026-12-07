@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { playSfx } from "@/game/sfx";
 import { useMenuStore, type LobbyTab } from "@/stores/menuStore";
-import MenuTabs from "./MenuTabs";
 import { useSessionStore, type BotStyle } from "@/stores/sessionStore";
 import { useGameStore } from "@/stores/gameStore";
 import { useUIStore } from "@/stores/uiStore";
@@ -126,6 +125,73 @@ function useLlmModel(models: LlmModel[], fallback: string) {
 
 // Stacked on phones (the page scrolls); side by side, each scrolling on its own, on large screens.
 const panel = "pointer-events-auto flex shrink-0 flex-col gap-4  border border-white/15 bg-black/75 p-4 sm:p-5 md:backdrop-blur lg:max-h-full lg:overflow-y-auto";
+type DropdownOption = { value: string; label: string; title?: string; group?: string; };
+
+function Dropdown({ label, value, options, onChange, disabled, title }: {
+  label: string; value: string; options: DropdownOption[]; onChange: (value: string) => void; disabled?: boolean; title?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (root.current && !root.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.stopPropagation(); setOpen(false); }
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [open]);
+
+  const current = options.find((o) => o.value === value);
+  return (
+    <div ref={root} className="relative min-w-0 text-xs text-white/60">
+      <span className="mb-1 block">{label}</span>
+      <button
+        type="button"
+        disabled={disabled}
+        title={title ?? current?.title}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((was) => !was)}
+        className={`${field} flex items-center justify-between gap-2 text-left disabled:opacity-40`}
+      >
+        <span className="min-w-0 flex-1 truncate">{current?.label ?? "Random"}</span>
+        <span aria-hidden className={`shrink-0 text-[10px] text-white/60 transition-transform ${open ? "rotate-180" : ""}`}>▾</span>
+      </button>
+      {open && (
+        <div role="listbox" aria-label={label} className="absolute left-0 right-0 top-full z-[95] mt-1 max-h-60 overflow-y-auto border border-white/25 bg-black/95 py-1 shadow-xl">
+          {options.map((opt, idx) => {
+            const showGroup = opt.group && opt.group !== options[idx - 1]?.group;
+            const selected = opt.value === value;
+            return (
+              <div key={`${opt.group ?? ""}:${opt.value}`}>
+                {showGroup && <p className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-white/40">{opt.group}</p>}
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  title={opt.title}
+                  onClick={() => { onChange(opt.value); setOpen(false); }}
+                  className={`block w-full px-3 py-1.5 text-left text-xs hover:bg-white/10 ${selected ? "bg-yellow-600/25 font-bold text-yellow-300" : "text-white/90"}`}
+                >
+                  {opt.label}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * The standby screen between picking a game mode and the duel: how each
  * Clanker plays, grouped by team, with the deck and map, then start.
@@ -133,12 +199,13 @@ const panel = "pointer-events-auto flex shrink-0 flex-col gap-4  border border-w
 function ModeSetup({ setup, models, llm, defaultModel, decks, deckLabels, maps, error, onStart, onCancel }: {
   setup: GameMode; models: LlmModel[]; llm: boolean; defaultModel: string;
   decks: DeckSummary[]; deckLabels: Map<string, string>; maps: MapSummary[] | null; error: string;
-  onStart: (seats: string[]) => Promise<void>; onCancel: () => void;
+  onStart: (seats: string[], seatDecks: string[]) => Promise<void>; onCancel: () => void;
 }) {
   const admin = useSessionStore((s) => !!s.user?.admin);
   const { deckId, mapId, setDeckId, setMapId, botStyle, setBotStyle, setLlmModel } = useSessionStore();
   // Every Clanker starts as the rule-based bot, with the personality last picked (an administrator's).
   const [kinds, setKinds] = useState<string[]>(() => setup.seats.map(() => (admin ? botStyle : "")));
+  const [botDecks, setBotDecks] = useState<string[]>(() => setup.seats.map(() => ""));
   const [busy, setBusy] = useState(false);
   const setKind = (seat: number, kind: string) => {
     // Remembered: the next Claude starts on this model, the next rules Clanker on this personality.
@@ -146,12 +213,32 @@ function ModeSetup({ setup, models, llm, defaultModel, decks, deckLabels, maps, 
     else if (kind !== "llm" && admin) setBotStyle(kind as BotStyle);
     setKinds((old) => old.map((k, i) => (i === seat ? kind : k)));
   };
+  const setBotDeck = (seat: number, id: string) => setBotDecks((old) => old.map((d, i) => (i === seat ? id : d)));
   const teams = [0, 1].map((team) => setup.seats.map((_, i) => i).filter((i) => i % 2 === team));
   const playing = setup.seats.includes("you");
+
+  const deckOptions: DropdownOption[] = [
+    { value: "", label: "Random", title: "Random starter deck" },
+    ...decks.map((deck) => ({
+      value: deck.id,
+      label: deckLabels.get(deck.id) ?? deck.name,
+      title: `${deck.name} (cost ${deck.deckCost})`,
+    })),
+  ];
+  const mapOptions: DropdownOption[] = [
+    { value: "", label: "Random" },
+    { value: GENERATE_MAP, label: "Generate new" },
+    ...(maps ?? []).filter((m) => m.preset).map((m) => ({ value: m.id, label: m.name, title: `${m.size}×${m.size}`, group: "Default maps" })),
+    ...(maps ?? []).filter((m) => !m.preset).map((m) => ({ value: m.id, label: m.name, title: `${m.size}×${m.size} by ${m.ownerName}`, group: "Player maps" })),
+  ];
+
   const start = async () => {
     setBusy(true);
     try {
-      await onStart(setup.seats.map((who, i) => (who === "you" ? "human" : clankerSeat(kinds[i]))));
+      await onStart(
+        setup.seats.map((who, i) => (who === "you" ? "human" : clankerSeat(kinds[i]))),
+        setup.seats.map((who, i) => (who === "clanker" ? botDecks[i] : "")),
+      );
     } finally {
       setBusy(false);
     }
@@ -167,18 +254,11 @@ function ModeSetup({ setup, models, llm, defaultModel, decks, deckLabels, maps, 
         </div>
 
         <div className="grid grid-cols-2 gap-2">
-          <label className={`min-w-0 text-xs text-white/60 ${playing ? "" : "invisible"}`}>Your deck
-            <select className={`${field} truncate`} value={deckId} onChange={(e) => setDeckId(e.target.value)}
-              title={decks.find((d) => d.id === deckId)?.name ?? "Random starter deck"}>
-              <option value="">Random</option>
-              {decks.map((deck) => <option key={deck.id} value={deck.id} title={`${deck.name} (cost ${deck.deckCost})`}>{deckLabels.get(deck.id)}</option>)}
-            </select>
-          </label>
-          <label className="min-w-0 text-xs text-white/60">Map
-            <select className={`${field} truncate`} value={mapId} onChange={(e) => setMapId(e.target.value)}>
-              <MapOptions maps={maps} />
-            </select>
-          </label>
+          <div className={playing ? "" : "invisible"}>
+            <Dropdown label="Your deck" value={deckId} options={deckOptions} onChange={setDeckId}
+              title={decks.find((d) => d.id === deckId)?.name ?? "Random starter deck"} />
+          </div>
+          <Dropdown label="Map" value={mapId} options={mapOptions} onChange={setMapId} />
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2">
@@ -186,13 +266,16 @@ function ModeSetup({ setup, models, llm, defaultModel, decks, deckLabels, maps, 
             <div key={team} className={`flex flex-col gap-3 border p-3 ${team === 0 ? "border-rose-400/50 bg-rose-950/30" : "border-sky-300/50 bg-sky-950/30"}`}>
               <p className={`font-bold ${team === 0 ? "text-rose-300" : "text-sky-200"}`}>Team {TEAM_NAMES[team]}</p>
               {seats.map((seat) => (
-                <div key={seat} className="flex flex-col gap-1.5 border-t border-white/10 pt-2">
+                <div key={seat} className="flex flex-col gap-2 border-t border-white/10 pt-2">
                   <p className="text-xs">
                     <b>{setup.seats[seat] === "you" ? "You" : `Clanker ${setup.seats.slice(0, seat + 1).filter((w) => w === "clanker").length}`}</b>
                     <span className="text-white/40"> · seat {seat + 1}, {EDGES[seat]} edge</span>
                   </p>
                   {setup.seats[seat] === "clanker" && (
-                    <ClankerConfig kind={kinds[seat]} onChange={(kind) => setKind(seat, kind)} models={models} llm={llm} admin={admin} defaultModel={defaultModel} />
+                    <>
+                      <Dropdown label="Deck" value={botDecks[seat]} options={deckOptions} onChange={(id) => setBotDeck(seat, id)} />
+                      <ClankerConfig kind={kinds[seat]} onChange={(kind) => setKind(seat, kind)} models={models} llm={llm} admin={admin} defaultModel={defaultModel} />
+                    </>
                   )}
                 </div>
               ))}
@@ -424,11 +507,11 @@ export default function Lobby() {
 
   // Seats are "human" or a Clanker's ("bot", "bot:<personality>", "bot:llm:<model>").
   // A lobby waits for its host to start and is only reachable by invitation or link.
-  const start = async (mode: "1v1" | "2v2", seats: string[], lobby = false) => {
+  const start = async (mode: "1v1" | "2v2", seats: string[], lobby = false, seatDecks?: string[]) => {
     if (!token) return;
     setError("");
     try {
-      const room = await createRoom(token, { mode, seats, mapId: mapId || RANDOM_MAP, lobby, private: lobby });
+      const room = await createRoom(token, { mode, seats, seatDecks, mapId: mapId || RANDOM_MAP, lobby, private: lobby });
       setSetup(null);
       // With no seat of ours, we watch the Clankers with nothing hidden.
       session.connect(room.id, seats.includes("human") ? undefined : "all");
@@ -449,12 +532,14 @@ export default function Lobby() {
     }
   };
 
-  // Each deck is named by the monster type it leans on ("Dragon"); decks sharing a type add their name.
+  // The player's own decks go by the names they gave them. A starter deck is named by
+  // the monster type it leans on ("Dragon"); starters sharing a type add their name.
   const deckLabels = useMemo(() => {
     const type = (deck: DeckSummary) => (catalogReady ? mainMonsterType(deck.cards) : undefined) ?? deck.name;
     const counts = new Map<string, number>();
-    for (const deck of decks) counts.set(type(deck), (counts.get(type(deck)) ?? 0) + 1);
-    return new Map(decks.map((deck) => [deck.id, counts.get(type(deck))! > 1 && type(deck) !== deck.name ? `${type(deck)} · ${deck.name}` : type(deck)]));
+    for (const deck of decks) if (deck.starter) counts.set(type(deck), (counts.get(type(deck)) ?? 0) + 1);
+    return new Map(decks.map((deck) => [deck.id, !deck.starter ? deck.name
+      : counts.get(type(deck))! > 1 && type(deck) !== deck.name ? `${type(deck)} · ${deck.name}` : type(deck)]));
   }, [decks, catalogReady]);
   const signedIn = !!token && !!user;
   // Phones and tablets show one tab at a time; large screens show every panel.
@@ -466,8 +551,7 @@ export default function Lobby() {
   const setShowMenuBoard = useUIStore((s) => s.setShowMenuBoard);
   const shownOn = (...tabs: LobbyTab[]) => (tabs.includes(tab) ? "" : "max-lg:hidden");
   return (
-    <div className="absolute inset-0 z-40 flex flex-col gap-3 overflow-y-auto overscroll-contain p-3 pt-[max(3.5rem,calc(env(safe-area-inset-top)+3rem))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] font-mono text-white lg:pointer-events-none lg:flex-row lg:items-start lg:justify-between lg:overflow-hidden">
-      <MenuTabs className="fixed left-[max(0.75rem,env(safe-area-inset-left))] right-[max(0.75rem,env(safe-area-inset-right))] top-(--hud-top) z-[70]" />
+    <div className="pointer-events-auto absolute inset-0 flex flex-col gap-3 overflow-y-auto overscroll-contain p-3 pt-(--menu-top) pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] font-mono text-white lg:pointer-events-none lg:flex-row lg:items-start lg:justify-between lg:overflow-hidden">
       {profileOpen && <ProfileModal onClose={() => setProfileOpen(false)} />}
 
       <section className={`${panel} lg:w-[20rem] xl:w-[26rem] ${shownOn("start")}`}>
@@ -596,7 +680,7 @@ export default function Lobby() {
                 deckLabels={deckLabels}
                 maps={maps}
                 error={error}
-                onStart={(seats) => start(setup.mode, seats)}
+                onStart={(seats, seatDecks) => start(setup.mode, seats, false, seatDecks)}
                 onCancel={() => { setSetup(null); setError(""); }}
               />
             )}

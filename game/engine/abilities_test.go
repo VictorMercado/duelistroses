@@ -322,13 +322,60 @@ func TestCounterTraps(t *testing.T) {
 	}
 
 	g = abilityDuel(t)
-	put(g, 165, 1, 2, 2, true)
+	decree := put(g, 165, 1, 2, 2, true)
 	trap := put(g, 31, 0, 1, 1, true)
-	mover := put(g, 1, 1, 1, 2, false)
+	mover := put(g, 1, 1, 0, 2, false)
 	g.Turn = 1
-	must(t, g, 1, Action{Type: ActMove, CardID: mover.ID, X: 0, Y: 2})
-	if !trap.OnBoard || mover.Spellbound != 0 {
-		t.Fatal("Royal Decree stops enemy traps")
+	must(t, g, 1, Action{Type: ActMove, CardID: mover.ID, X: 0, Y: 1})
+	if !trap.OnBoard || trap.FaceDown || trap.Spellbound != -1 || mover.Spellbound != 0 || decree.FaceDown {
+		t.Fatalf("Royal Decree exposes and infinitely spellbinds stopped traps: trap(on=%v down=%v bind=%d) decreeDown=%v moverBind=%d",
+			trap.OnBoard, trap.FaceDown, trap.Spellbound, decree.FaceDown, mover.Spellbound)
+	}
+
+	// Attacking a monster next to a destroy trap (like Bear Trap) while Royal Decree
+	// is active exposes and infinitely spellbinds the trap, letting the attack land.
+	g = abilityDuel(t)
+	decree = put(g, 165, 1, 2, 2, true)
+	bearTrap := put(g, 30, 0, 1, 0, true)
+	def := put(g, 1, 0, 0, 0, false)
+	att := put(g, 2, 1, 0, 1, false)
+	g.Turn = 1
+	must(t, g, 1, Action{Type: ActMove, CardID: att.ID, X: 0, Y: 0})
+	if !bearTrap.OnBoard || bearTrap.FaceDown || bearTrap.Spellbound != -1 {
+		t.Fatalf("Bear Trap should be flipped face up with infinite spellbound: on=%v down=%v bind=%d",
+			bearTrap.OnBoard, bearTrap.FaceDown, bearTrap.Spellbound)
+	}
+	if !att.OnBoard || def.OnBoard || decree.FaceDown {
+		t.Fatalf("attack should proceed after Royal Decree stops Bear Trap: att=%v def=%v decreeDown=%v",
+			att.OnBoard, def.OnBoard, decree.FaceDown)
+	}
+
+	// Royal Decree stays face up and only exposes counter traps whose spell actually matches.
+	anti = put(g, 160, 0, -2, -2, true)
+	must(t, g, 1, Action{Type: ActFlip, CardID: put(g, 21, 1, -1, 2, true).ID}) // Sparks (not Raigeki)
+	if !anti.FaceDown || anti.Spellbound != 0 {
+		t.Fatalf("unrelated spell should not expose Anti Raigeki: down=%v bind=%d", anti.FaceDown, anti.Spellbound)
+	}
+	// Permanent traps already nullified and bound do not re-trigger Decree later.
+	rev := put(g, 163, 0, -2, 0, true)
+	grunt := put(g, 1, 1, 0, 2, false)
+	sword1 := g.newCard(22, 1)
+	sword2 := g.newCard(22, 1)
+	g.Seats[1].Hand = append(g.Seats[1].Hand, sword1, sword2)
+	g.Seats[1].PlaysLeft = 1
+	must(t, g, 1, Action{Type: ActSummon, CardIDs: []int{sword1.ID}, X: 0, Y: 2})
+	if !rev.OnBoard || rev.FaceDown || rev.Spellbound != -1 || grunt.AtkMod != 500 {
+		t.Fatalf("Reverse Trap should be exposed and bound when stopped by face-up Decree: on=%v down=%v bind=%d atkMod=%d",
+			rev.OnBoard, rev.FaceDown, rev.Spellbound, grunt.AtkMod)
+	}
+	g.TakeEvents()
+	g.Turn = 1
+	g.Seats[1].PlaysLeft = 1
+	must(t, g, 1, Action{Type: ActSummon, CardIDs: []int{sword2.ID}, X: 0, Y: 2})
+	for _, ev := range g.TakeEvents() {
+		if ev.Type == "trap" || ev.Type == "spellbound" {
+			t.Fatalf("already-bound permanent trap should not re-trigger Decree: %+v", ev)
+		}
 	}
 }
 

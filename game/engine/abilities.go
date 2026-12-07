@@ -273,7 +273,7 @@ func (g *Game) bound(c *Card) bool {
 func (g *Game) powerUp(m *Card, atk, def, by int) (int, int) {
 	if atk > 0 || def > 0 {
 		for _, t := range g.boardCards() {
-			if g.trapReady(t, "powerUp", by) && t.Def.Effect.Op == "trapReverse" {
+			if g.trapArmed(t, "powerUp", by) && t.Def.Effect.Op == "trapReverse" && g.trapLive(t) {
 				g.springTrap(t)
 				atk, def = -atk, -def
 				break
@@ -283,6 +283,24 @@ func (g *Game) powerUp(m *Card, atk, def, by int) (int, int) {
 	m.AtkMod += atk
 	m.DefMod += def
 	return atk, def
+}
+
+// powerUpBy is powerUp's change as one number: ATK's, or DEF's when only DEF changed.
+func (g *Game) powerUpBy(m *Card, atk, def, by int) int {
+	atk, def = g.powerUp(m, atk, def, by)
+	if atk != 0 {
+		return atk
+	}
+	return def
+}
+
+// boosted tells the board a spell changed a monster's stats (Limiter Removal,
+// Riryoku...), so it can show the power going in; a Reverse Trap makes it a loss.
+func (g *Game) boosted(m *Card, spell *Card, amount int) {
+	if amount == 0 {
+		return
+	}
+	g.emit(Event{Type: "boost", Seat: m.Owner, CardID: m.ID, Num: publicNum(m), X: m.Pos.X, Y: m.Pos.Y, Amount: amount, Text: spell.Def.Name})
 }
 
 // warded is a dragon a Lord of D. on its side shields from enemy spells.

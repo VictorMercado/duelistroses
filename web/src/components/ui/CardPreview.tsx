@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { Suspense, useEffect, useMemo, useRef, type PointerEvent as ReactPointerEvent } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { playSfx } from "@/game/sfx";
 import { Canvas, useFrame } from "@react-three/fiber";
 import type { Group } from "three";
@@ -8,7 +8,7 @@ import { cardArt, catalogCard, previewRenderCard } from "@/game/catalog";
 import { useInteraction } from "@/game/interaction";
 import { useUIStore } from "@/stores/uiStore";
 import { terrainTone } from "@/game/terrain";
-import { ASSET_URL, rarityInfo, rarityProgress } from "@/const";
+import { ASSET_URL, RARITIES, UNLOCKED_RARITIES, rarityInfo, rarityProgress } from "@/const";
 import type { Rarity } from "@/types";
 import type { CatalogCard } from "@/net/api";
 
@@ -190,20 +190,91 @@ function TextBox({ card, stats, terrain }: { card: CatalogCard | undefined; stat
 }
 
 /** "Secret Rare", in its colour, and how many points the next rarity needs. */
-function RarityLine({ rarity, points }: { rarity: Rarity; points?: number; }) {
+/** Over the card stage: its rarity at the top, and the points toward the next one in the bottom corner (tap it for the ladder). */
+function RarityOverlay({ rarity, points }: { rarity: Rarity; points?: number; }) {
+  const [ladder, setLadder] = useState(false);
   const info = rarityInfo(rarity);
   const next = points !== undefined ? rarityProgress(points).next : undefined;
-  if (rarity === "common" && points === undefined) return null;
   return (
-    <div className="space-y-1 text-center">
-      <p className="text-sm font-bold uppercase tracking-[0.25em]" style={{ ...SERIF, color: info.color, textShadow: `0 0 10px ${info.color}66` }}>{info.name}</p>
-      {points !== undefined && (
-        <p className="text-[11px] text-[#e8d7ad]/60">
-          {next
-            ? <>{points}/{next.points} points to <span style={{ color: next.color }}>{next.name}</span> · 1 per monster destroyed, 10 for the final blow to a deck leader</>
-            : <>{points} points: the rarest it can be</>}
+    <>
+      {(rarity !== "common" || points !== undefined) && (
+        <p className="pointer-events-none absolute inset-x-16 top-4 text-center text-sm font-bold uppercase tracking-[0.25em]" style={{ ...SERIF, color: info.color, textShadow: `0 0 10px ${info.color}66, 0 1px 3px #000` }}>
+          {info.name}
         </p>
       )}
+      {points !== undefined && (
+        <button
+          className="absolute bottom-2 right-3 z-10 rounded-full border px-2.5 py-1 text-xs font-bold tabular-nums transition hover:brightness-125 pointer-coarse:min-h-9 pointer-coarse:px-3"
+          style={{ ...SERIF, color: (next ?? info).color, borderColor: `${(next ?? info).color}88`, background: "rgba(0,0,0,0.55)" }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+          onClick={() => { playSfx("select", 0.4); setLadder(true); }}
+          aria-label={next ? `${points} of ${next.points} points to ${next.name}: show the rarities` : `${points} points: show the rarities`}
+        >
+          {next ? `${points}/${next.points}` : points}
+        </button>
+      )}
+      {ladder && points !== undefined && <RarityLadder rarity={rarity} points={points} onClose={() => setLadder(false)} />}
+    </>
+  );
+}
+
+/** Every rarity in order, the one the card has and how far it is from the next. */
+function RarityLadder({ rarity, points, onClose }: { rarity: Rarity; points: number; onClose: () => void; }) {
+  const { next } = rarityProgress(points);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
+  return (
+    <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/70 p-4" onPointerDown={(e) => e.stopPropagation()} onClick={onClose}>
+      <div
+        role="dialog" aria-modal="true" aria-label="Rarities"
+        className="w-full max-w-sm space-y-3 p-4 text-[#f3e3b8]"
+        style={{ background: "linear-gradient(160deg, #241809, #120c06)", boxShadow: `0 0 0 1px #000, 0 0 0 2px ${GOLD}, 0 12px 40px rgba(0,0,0,0.8)` }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-baseline justify-between">
+          <p className="text-sm font-bold uppercase tracking-[0.25em]" style={SERIF}>Rarities</p>
+          <button className="px-2 text-sm text-[#e8d7ad]/60 hover:text-[#f3e3b8]" onClick={onClose} aria-label="Close the rarities">✕</button>
+        </div>
+        <ol className="space-y-1.5">
+          {RARITIES.map((r, i) => {
+            const reached = points >= r.points;
+            const current = r.id === rarity;
+            const isNext = next?.id === r.id;
+            const from = i > 0 ? RARITIES[i - 1].points : 0;
+            const fill = isNext ? Math.min(1, (points - from) / (r.points - from)) : reached ? 1 : 0;
+            return (
+              <li key={r.id} className={`border px-3 py-2 ${current ? "border-current" : "border-white/10"}`} style={{ color: r.color, background: current ? `${r.color}14` : undefined }}>
+                <div className="flex items-baseline justify-between gap-2 text-xs">
+                  <span className="font-bold uppercase tracking-[0.15em]" style={SERIF}>{r.name}</span>
+                  <span className="tabular-nums text-[#e8d7ad]/70">
+                    {current ? "this card" : isNext ? `${r.points - points} to go` : reached ? "✓" : `${r.points} pts`}
+                  </span>
+                </div>
+                {i > 0 && (
+                  <div className="mt-1.5 h-1 bg-white/10">
+                    <div className="h-full" style={{ width: `${fill * 100}%`, background: r.color, opacity: reached || isNext ? 1 : 0.3 }} />
+                  </div>
+                )}
+              </li>
+            );
+          })}
+          {UNLOCKED_RARITIES.map((r) => (
+            <li key={r.id} className={`border px-3 py-2 text-xs ${r.id === rarity ? "border-current" : "border-dashed border-white/15"}`} style={{ color: r.color }}>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="font-bold uppercase tracking-[0.15em]" style={SERIF}>{r.name}</span>
+                <span className="text-[#e8d7ad]/50">{r.id === rarity ? "this card" : "unlocked, not earned"}</span>
+              </div>
+            </li>
+          ))}
+        </ol>
+        <p className="text-center text-[11px] text-[#e8d7ad]/60">
+          {points} point{points === 1 ? "" : "s"} · 1 per monster destroyed, 10 for the final blow to a deck leader
+        </p>
+      </div>
     </div>
   );
 }
@@ -296,6 +367,7 @@ export function CardInspector({ num, atk, def: defValue, terrain, onClose: close
             </Suspense>
           </Canvas>
           <Corners />
+          <RarityOverlay rarity={card.rarity} points={points} />
           <p className="pointer-events-none absolute inset-x-0 bottom-3 text-center text-xs italic tracking-wide text-[#e8d7ad]/45" style={SERIF}>
             Drag to turn · double-click to reset
           </p>
@@ -307,7 +379,7 @@ export function CardInspector({ num, atk, def: defValue, terrain, onClose: close
           className="flex max-h-[45%] flex-col gap-3 overflow-y-auto p-5 text-sm md:max-h-none md:basis-2/5 md:pt-14 landscape:max-h-none landscape:basis-2/5"
           style={{ borderLeft: `1px solid ${GOLD}55`, background: "linear-gradient(to bottom, rgba(0,0,0,0.15), rgba(0,0,0,0.35))" }}
         >
-          {def && <div className="pr-10 md:pr-0"><NamePlate card={def} /></div>}
+          {def && <NamePlate card={def} />}
           {def && !portrait && <LevelLine card={def} />}
 
           <div className="my-auto space-y-2 py-2">
@@ -320,10 +392,9 @@ export function CardInspector({ num, atk, def: defValue, terrain, onClose: close
           </div>
 
           {/* Footer: pinned to the bottom of the column. */}
-          {((!portrait && (card.rarity !== "common" || points !== undefined)) || children) && (
+          {children && (
             <div className="space-y-3">
               <Divider />
-              {!portrait && <RarityLine rarity={card.rarity} points={points} />}
               {children}
             </div>
           )}
