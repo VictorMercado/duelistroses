@@ -44,7 +44,7 @@ export interface CatalogCard {
   /** The kinds and moments of its effects ("Flip", "Aura (face up in defense)", "Springs when attacked"). */
   traits?: string[];
   /** What a spell or trap does, as the server's rules engine reads it. */
-  effect?: { op: string; };
+  effect?: { op: string; terrain?: string; radius?: number; };
 }
 
 /** One side of a fusion recipe: a card, any of a list of cards, or any monster of a type. */

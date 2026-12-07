@@ -128,7 +128,7 @@ export default function SpellCasts({ facingFor, isEnemy }: { facingFor: (seat: n
       // A ritual card goes off in its rite instead (see RitualRites).
       .filter((e) => !isRitualCast(e, state.lastEvents))
       .map((e, i) => {
-        const kind = e.type === "trap" ? "trap" : e.type === "spell" ? "spell" : null;
+        const kind: "spell" | "trap" | null = e.type === "trap" ? "trap" : e.type === "spell" ? "spell" : null;
         return { key: `${state.eventSeq}:${i}`, num: e.num!, x: e.x, y: e.y, seat: e.seat, trap: kind === "trap", kind };
       });
     // Each kind of cast is heard once for the step, from the first of them.
