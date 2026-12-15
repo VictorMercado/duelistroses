@@ -74,8 +74,84 @@ input, textarea, select, [contenteditable] {
   touch-action: none;
 }
 
+@font-face {
+  font-family: "UtopiaStd";
+  src: url("/assets/fonts/UtopiaStd-Subh.otf") format("opentype");
+  font-weight: 600 800;
+  font-display: swap;
+}
+
 .yugiohGradientBackground {
   background: linear-gradient(to bottom, #15312a 10%, #25574b 30%, #327d6c 50%, #25574b 70%, #15312a 90%);
+}
+
+/* Duelists of the Roses high-res HUD surfaces & beveled plaques */
+.dotr-crimson-surface {
+  background: linear-gradient(180deg, #3c0805 0%, #6d150e 52%, #430905 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 180, 140, 0.22), inset 0 -2px 4px rgba(0, 0, 0, 0.7), 0 6px 18px rgba(0, 0, 0, 0.75);
+}
+
+.dotr-teal-surface {
+  background: linear-gradient(180deg, #082934 0%, #164f61 52%, #092a35 100%);
+  box-shadow: inset 0 1px 0 rgba(150, 230, 255, 0.22), inset 0 -2px 4px rgba(0, 0, 0, 0.7), 0 6px 18px rgba(0, 0, 0, 0.75);
+}
+
+.dotr-bevel-crimson {
+  background: linear-gradient(180deg, #68130d 0%, #520d08 55%, #3f0805 100%);
+  box-shadow:
+    inset 1.5px 1.5px 0 rgba(235, 118, 102, 0.48),
+    inset -1.5px -2px 0 rgba(16, 2, 1, 0.92),
+    0 1px 2px rgba(0, 0, 0, 0.65);
+}
+
+.dotr-bevel-teal {
+  background: linear-gradient(180deg, #175264 0%, #103e4d 55%, #0a2b36 100%);
+  box-shadow:
+    inset 1.5px 1.5px 0 rgba(122, 214, 236, 0.42),
+    inset -1.5px -2px 0 rgba(2, 12, 16, 0.92),
+    0 1px 2px rgba(0, 0, 0, 0.65);
+}
+
+.dotr-text-shadow {
+  text-shadow:
+    1.5px 1.5px 0 #000,
+    -1px -1px 0 rgba(0, 0, 0, 0.9),
+    1px -1px 0 rgba(0, 0, 0, 0.9),
+    -1px 1px 0 rgba(0, 0, 0, 0.9),
+    0 2px 4px rgba(0, 0, 0, 0.85);
+}
+
+.dotr-gold-digits {
+  font-family: "UtopiaStd", Georgia, "Times New Roman", serif;
+  background: linear-gradient(180deg, #fff9d2 0%, #efd275 42%, #9f751d 68%, #f4dc88 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(1.5px 2px 0 #000) drop-shadow(-1px -1px 0 rgba(0, 0, 0, 0.95));
+}
+
+.dotr-icon-slot {
+  background-color: #050505;
+  border: 1.5px solid #b8943e;
+  box-shadow:
+    inset 1px 1px 0 rgba(0, 0, 0, 0.95),
+    1px 1px 0 rgba(255, 224, 140, 0.28),
+    0 1px 3px rgba(0, 0, 0, 0.8);
+}
+
+@keyframes dotr-tile-spin {
+  0% {
+    transform: perspective(190px) rotateX(54deg) rotateZ(0deg);
+  }
+  100% {
+    transform: perspective(190px) rotateX(54deg) rotateZ(360deg);
+  }
+}
+
+.dotr-tile-3d {
+  transform-style: preserve-3d;
+  animation: dotr-tile-spin 7s linear infinite;
+  will-change: transform;
 }
   
 
@@ -336,4 +412,28 @@ input, textarea, select, [contenteditable] {
   .exodia-title, .exodia-subtitle, .exodia-obliterate, .exodia-vignette { animation-name: lp-hit-fade; opacity: 1; }
   .exodia-whiteout { display: none; }
   .cast-glow { animation: none; box-shadow: 0 0 28px var(--cast); }
+}
+
+/* A controller driving the menus (input/uiNav): show where the focus is, whatever a control's own outline says. */
+:root[data-nav="pad"] :focus {
+  outline: 3px solid #facc15 !important;
+  outline-offset: 2px !important;
+  box-shadow: 0 0 0 5px rgba(0, 0, 0, 0.6), 0 0 18px rgba(250, 204, 21, 0.55) !important;
+}
+
+/* The duel's result panel (GameOver) */
+.result-panel-in { animation: result-panel-in 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.2) both; }
+@keyframes result-panel-in { from { opacity: 0; transform: scale(0.92); } to { opacity: 1; transform: scale(1); } }
+.result-arrow { animation: result-arrow 0.9s ease-in-out infinite; }
+@keyframes result-arrow { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(4px); } }
+.result-title-lose {
+  font-family: "UtopiaStd", Georgia, "Times New Roman", serif;
+  background: linear-gradient(180deg, #ffd9d2 0%, #e0705e 45%, #7c1d12 70%, #e58a77 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(1.5px 2px 0 #000) drop-shadow(-1px -1px 0 rgba(0, 0, 0, 0.95));
+}
+@media (prefers-reduced-motion: reduce) {
+  .result-panel-in, .result-arrow { animation: none; }
 }

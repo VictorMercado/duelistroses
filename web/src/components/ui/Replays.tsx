@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useGameStore } from "@/stores/gameStore";
 import { listReplays, type ReplayMeta } from "@/net/api";
-import { closeReplay, describe, restoreSandboxHere, seek, setPlaying, setSpeed, SPEEDS, step, stepTurn, useReplayStore, watchReplay } from "@/net/replay";
+import { closeReplay, describe, restoreSandboxHere, seek, setPlaying, setSpeed, SPEEDS, step, stepTurn, togglePeek, useReplayStore, watchReplay } from "@/net/replay";
 
 const ghost = " border border-white/25 px-3 py-2 text-sm hover:border-white active:border-yellow-400 disabled:opacity-40 pointer-coarse:min-h-11";
 const TEAM_TONES = ["text-rose-300", "text-sky-200"];
@@ -88,6 +88,7 @@ export function ReplayBar() {
   const index = useReplayStore((s) => s.index);
   const playing = useReplayStore((s) => s.playing);
   const speed = useReplayStore((s) => s.speed);
+  const peek = useReplayStore((s) => s.peek);
 
   // Arrow keys step, shift+arrows jump turns, space plays and pauses.
   useEffect(() => {
@@ -141,6 +142,14 @@ export function ReplayBar() {
         <select className="h-9 border border-white/20 bg-black/60 px-1 pointer-coarse:h-11" value={speed} aria-label="Speed" onChange={(e) => setSpeed(Number(e.target.value))}>
           {SPEEDS.map((s) => <option key={s} value={s}>{s}×</option>)}
         </select>
+        <button
+          className={`${btn} ${peek ? "border-sky-400/70 text-sky-200" : ""}`}
+          title={peek ? "Face-down cards are shown face up: tap to turn them back over" : "Show face-down cards face up"}
+          aria-pressed={peek}
+          onClick={togglePeek}
+        >
+          {peek ? "👁 Face-down" : "🂠 Face-down"}
+        </button>
         {sandbox && pinIndex >= 0 && index !== pinIndex && (
           <button className={btn} title="Jump to pinned step in replay" onClick={() => { setPlaying(false); seek(pinIndex); }}>📌</button>
         )}

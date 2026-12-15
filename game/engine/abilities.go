@@ -249,7 +249,9 @@ func (g *Game) whimSwing(c *Card) int {
 		return 0
 	}
 	steps := e.Amount / 100
-	return (g.rng.Intn(2*steps+1) - steps) * 100
+	swing := (g.rng.Intn(2*steps+1) - steps) * 100
+	g.announceOp(c, "whim", swing)
+	return swing
 }
 
 // bound is whether a card sits out: spellbound, or held by an aura.
@@ -482,7 +484,11 @@ func (g *Game) cardsOf(c *Card, side string, kinds []string) []*Card {
 }
 
 func (g *Game) announce(c *Card, amount int) {
-	g.emit(Event{Type: "ability", Seat: c.Owner, CardID: c.ID, Num: cardNum(c.Def.Num), X: c.Pos.X, Y: c.Pos.Y, Amount: amount, Text: c.Def.Name})
+	g.announceOp(c, g.abilityOp, amount)
+}
+
+func (g *Game) announceOp(c *Card, op string, amount int) {
+	g.emit(Event{Type: "ability", Seat: c.Owner, CardID: c.ID, Num: cardNum(c.Def.Num), X: c.Pos.X, Y: c.Pos.Y, Amount: amount, Text: c.Def.Name, Op: op})
 }
 
 // doAbility carries out one ability of c; foe is the monster it is fighting,
@@ -494,6 +500,9 @@ func (g *Game) doAbility(c *Card, e *Effect, foe *Card) {
 	}
 	// What the ability destroys, or the LP it takes, is the monster's doing.
 	defer g.crediting(c)()
+	prevOp := g.abilityOp
+	g.abilityOp = e.Op
+	defer func() { g.abilityOp = prevOp }()
 	foeHere := foe != nil && foe.OnBoard
 	self := func(atk, def int) {
 		if atk != 0 || def != 0 {
@@ -548,6 +557,7 @@ func (g *Game) doAbility(c *Card, e *Effect, foe *Card) {
 		}
 		g.announce(c, 0)
 	case "reveal":
+		g.announce(c, 0)
 		for _, m := range g.cardsOf(c, e.Side, e.Kinds) {
 			if e.MaxAtk > 0 && (!m.Def.IsMonster() || m.Def.Atk > e.MaxAtk) {
 				continue
@@ -571,8 +581,12 @@ func (g *Game) doAbility(c *Card, e *Effect, foe *Card) {
 		}
 		g.announce(c, 0)
 	case "position":
+		want := e.Position == "defense"
 		for _, m := range g.monsters(func(m *Card) bool { return g.sideOK(e.Side, c.Owner, m.Owner) }) {
-			m.Defense = e.Position == "defense"
+			if m.Defense != want {
+				m.Defense = want
+				g.emit(Event{Type: "position", Seat: m.Owner, CardID: m.ID, X: m.Pos.X, Y: m.Pos.Y})
+			}
 		}
 		g.announce(c, 0)
 	case "destroyNear":
@@ -590,6 +604,7 @@ func (g *Game) doAbility(c *Card, e *Effect, foe *Card) {
 			g.bury(v, "ability", c.Owner)
 		}
 	case "discardHands":
+		g.announce(c, 0)
 		for _, s := range g.Seats {
 			for _, h := range append([]*Card(nil), s.Hand...) {
 				s.removeFromHand(h)
@@ -608,13 +623,15 @@ func (g *Game) doAbility(c *Card, e *Effect, foe *Card) {
 			g.announce(c, 0)
 		}
 	case "summon":
-		if e.Summon != nil {
-			g.summonNear(owner.Index, *e.Summon, e.FaceDown, c.Pos)
+		if e.Summon != nil && g.summonNear(owner.Index, *e.Summon, e.FaceDown, c.Pos) != nil {
+			g.announce(c, 0)
 		}
 	case "returnSelf":
+		g.announce(c, 0)
 		g.toDeck(c)
 	case "returnFoe":
 		if foeHere {
+			g.announce(c, 0)
 			g.toDeck(foe)
 		}
 	case "reviveSpell":
@@ -641,6 +658,7 @@ func (g *Game) doAbility(c *Card, e *Effect, foe *Card) {
 		for _, m := range g.cardsOf(c, "", nil) {
 			if m.Pos.Ring(c.Pos) == 1 && slices.Contains(e.Nums, m.Def.Num) {
 				if p, ok := g.enemySummonTile(owner.Index); ok {
+					g.announce(c, 0)
 					g.place(m, p)
 					g.emit(Event{Type: "move", Seat: m.Owner, CardID: m.ID, X: p.X, Y: p.Y})
 				}
@@ -648,6 +666,7 @@ func (g *Game) doAbility(c *Card, e *Effect, foe *Card) {
 			}
 		}
 	case "revealLast":
+		g.announce(c, 0)
 		for _, s := range g.enemies(owner.Index) {
 			if m := g.Cards[s.LastPlayed]; m != nil && m.OnBoard {
 				g.reveal(m)
@@ -674,21 +693,30 @@ func (g *Game) doAbility(c *Card, e *Effect, foe *Card) {
 			p, ok = tiles[g.rng.Intn(len(tiles))], true
 		}
 		if ok {
+			g.announce(c, 0)
 			g.place(c, p)
 			g.emit(Event{Type: "move", Seat: c.Owner, CardID: c.ID, X: p.X, Y: p.Y})
 		}
 	case "convert":
 		for _, m := range g.pick(c, e) {
 			g.retype(m, e.ToType, e.ToAttr)
+			// Each card that changed, for the conversion to wash over.
+			g.emit(Event{Type: "retype", Seat: m.Owner, CardID: m.ID, Num: publicNum(m), X: m.Pos.X, Y: m.Pos.Y, Text: e.ToType})
 		}
 		g.announce(c, 0)
 	case "convertFoe":
 		if foeHere {
 			g.retype(foe, e.ToType, e.ToAttr)
+			g.emit(Event{Type: "retype", Seat: foe.Owner, CardID: foe.ID, Num: publicNum(foe), X: foe.Pos.X, Y: foe.Pos.Y, Text: e.ToType})
+			g.announce(c, 0)
 		}
 	case "transform":
 		if e.Summon != nil {
-			for _, m := range g.pick(c, e) {
+			targets := g.pick(c, e)
+			if len(targets) > 0 {
+				g.announce(c, 0)
+			}
+			for _, m := range targets {
 				g.transformInto(m, *e.Summon)
 			}
 		}
@@ -724,6 +752,7 @@ func (g *Game) doAbility(c *Card, e *Effect, foe *Card) {
 		}
 		g.announce(c, 0)
 	case "unfuse":
+		g.announce(c, 0)
 		g.unfuse(c, owner.Index, e.FaceDown)
 	case "reviveSelf":
 		num := c.Def.Num
@@ -747,6 +776,7 @@ func (g *Game) doAbility(c *Card, e *Effect, foe *Card) {
 		}
 	case "rally":
 		if owner.LP > e.MinLP {
+			g.announce(c, e.Amount)
 			for _, m := range g.monsters(func(m *Card) bool { return m.Owner == owner.Index }) {
 				g.powerUp(m, e.Amount, e.Amount, owner.Index)
 			}
@@ -778,6 +808,7 @@ func (g *Game) doAbility(c *Card, e *Effect, foe *Card) {
 		g.caratPull(c)
 	case "evolve":
 		if e.Summon != nil && c.Guard >= e.Turns {
+			g.announce(c, 0)
 			g.transformInto(c, *e.Summon)
 		}
 	case "jigenBlast":
@@ -790,7 +821,7 @@ func (g *Game) doAbility(c *Card, e *Effect, foe *Card) {
 func (g *Game) copyStats(c, from *Card) {
 	c.AtkMod = from.Def.Atk + from.AtkMod - c.Def.Atk
 	c.DefMod = from.Def.Def + from.DefMod - c.Def.Def
-	g.announce(c, 0)
+	g.emit(Event{Type: "ability", Seat: c.Owner, CardID: c.ID, Num: cardNum(c.Def.Num), Target: from.ID, X: c.Pos.X, Y: c.Pos.Y, Text: c.Def.Name, Op: g.abilityOp})
 }
 
 // payLP takes LP a card's own effect costs its player.
@@ -877,6 +908,7 @@ func (g *Game) imitate(m *Card) bool {
 	if len(pool) == 0 {
 		return false
 	}
+	g.announceOp(m, "imitate", 0)
 	g.transformInto(m, pool[g.rng.Intn(len(pool))])
 	return true
 }
@@ -1023,6 +1055,7 @@ func (g *Game) caratPull(idol *Card) {
 	}
 	cards := g.cardsOf(idol, "", nil)
 	sort.SliceStable(cards, func(i, j int) bool { return cards[i].Pos.Steps(idol.Pos) < cards[j].Pos.Steps(idol.Pos) })
+	moved := false
 	for _, m := range cards {
 		dx, dy := idol.Pos.X-m.Pos.X, idol.Pos.Y-m.Pos.Y
 		step := Pos{sign(dx), 0}
@@ -1033,9 +1066,13 @@ func (g *Game) caratPull(idol *Card) {
 		if !m.OnBoard || to == m.Pos || to == idol.Pos || g.Board[to] != nil || g.leaderAt(to) != nil || !g.InBounds(to) {
 			continue
 		}
+		moved = true
 		g.place(m, to)
 		g.emit(Event{Type: "move", Seat: m.Owner, CardID: m.ID, X: to.X, Y: to.Y})
 		g.enterTile(m)
+	}
+	if moved {
+		g.announce(idol, 0)
 	}
 }
 

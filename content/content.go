@@ -379,6 +379,42 @@ type Deck struct {
 	UpdatedAt   time.Time `json:"updatedAt"`
 	Description string    `json:"description,omitempty"`
 	Starter     bool      `json:"starter,omitempty"`
+	BotOnly     bool      `json:"botOnly,omitempty"`
+}
+
+// BotDeckSummary describes a bot-exclusive deck without revealing its 40-card list to players.
+type BotDeckSummary struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	LeaderNum   int    `json:"leaderNum"`
+	DeckCost    int    `json:"deckCost"`
+	Description string `json:"description,omitempty"`
+	BotOnly     bool   `json:"botOnly"`
+}
+
+// loadBotDecks reads the embedded bot-only boss decks and validates each one
+// against the given catalog.
+func loadBotDecks(catalog *Catalog) ([]Deck, error) {
+	raw, err := dataFS.ReadFile("data/bot-decks.json")
+	if err != nil {
+		return nil, fmt.Errorf("bot decks: %w", err)
+	}
+	var parsed []Deck
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return nil, fmt.Errorf("bot decks: %w", err)
+	}
+	out := make([]Deck, 0, len(parsed))
+	for i := range parsed {
+		d := parsed[i]
+		d.IsPublic, d.Starter, d.BotOnly, d.OwnerName = false, false, true, "Clanker"
+		d.Cards, d.Fusions = catalog.ConvertDeck(d.Cards, d.Fusions)
+		d.Fusions = catalog.FillFusions(d.Cards, d.Fusions)
+		d.DeckCost = catalog.DeckCost(d.Cards)
+		if CheckDeck(catalog, d.Name, d.LeaderNum, d.Cards, d.Fusions) == "" {
+			out = append(out, d)
+		}
+	}
+	return out, nil
 }
 
 type Map struct {

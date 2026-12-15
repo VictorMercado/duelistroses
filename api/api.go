@@ -162,7 +162,7 @@ func (s *Server) createRoom(w http.ResponseWriter, r *http.Request) {
 		kind, botKind, _ := strings.Cut(seat, ":")
 		spec := game.SeatSpec{Kind: kind, BotKind: botKind}
 		if kind == game.KindBot && i < len(req.SeatDecks) && req.SeatDecks[i] != "" {
-			deck, err := s.Hub.Content.PlayableDeck(req.SeatDecks[i], user.ID)
+			deck, err := s.Hub.Content.BotDeck(req.SeatDecks[i])
 			if err != nil {
 				fail(w, http.StatusBadRequest, err.Error())
 				return
@@ -207,10 +207,10 @@ func (s *Server) createRoom(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, room.Info())
 }
 
-// create opens a room with the starter decks its bots will play. They are
-// always given: a lobby's host can add computer players later.
+// create opens a room with the overpowered bot-exclusive decks its bots will
+// play. They are always given: a lobby's host can add computer players later.
 func (s *Server) create(id string, opts game.Options) (*game.Room, error) {
-	return s.Hub.Create(id, opts, s.Hub.Content.StarterDecks())
+	return s.Hub.Create(id, opts, s.Hub.Content.BotDecks())
 }
 
 func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {

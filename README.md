@@ -118,12 +118,16 @@ sees in the log when the tools are used.
 | Move cursor | WASD / arrows | D-pad / left stick |
 | Pick up / confirm | K / Enter | A |
 | Back | L / Esc | B |
-| Hand | J | Y |
-| Flip / activate / mark to fuse | O | X |
-| Attack ↔ defense / discard | U | LT |
-| Next / previous piece | Tab / [ | RB / LB |
-| Terrain details | I | RT |
-| End turn | E | Start |
+| Hand | J | X |
+| Inspect / terrain details | I | Y |
+| Flip / activate / mark to fuse | O | RB (R1) |
+| Attack ↔ defense / discard | U | LB (L1) |
+| Next / previous piece | Tab / [ | RT / LT |
+| Graveyard | G | Back (View) |
+| End turn | E | Start (Menu ☰) |
+| Pause / resume (vs. bots) | P | Xbox / Home button* |
+
+\* Not every browser passes the Xbox / Home button on; tapping the turn clock in the HUD always works.
 
 Keys can be rebound in the settings panel. Any controller the browser's Gamepad
 API reports works, including Bluetooth ones. Mouse and touch use the same

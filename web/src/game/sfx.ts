@@ -1,3 +1,4 @@
+import { paced } from './pace';
 import { reportError } from '@/net/errorReport';
 import { ASSET_URL } from '@/const';
 import { selectRole, useGameStore } from '@/stores/gameStore';
@@ -147,7 +148,7 @@ export function playSfx(name: Sfx, volume = 0.5, channel: SfxChannel = CHANNEL[n
   const lead = LEAD_IN[name];
   if (lead) {
     playVoice(lead.sound, volume);
-    setTimeout(() => playVoice(name, volume), lead.delayMs);
+    setTimeout(() => playVoice(name, volume), paced(lead.delayMs));
     return;
   }
   playVoice(name, volume);

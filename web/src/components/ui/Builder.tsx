@@ -32,6 +32,8 @@ const filter = "min-w-0  border border-white/20 bg-black/60 px-1.5 py-1 text-[11
 const button = " bg-yellow-600 px-4 py-2 text-sm font-bold text-black hover:bg-yellow-500 disabled:opacity-40 pointer-coarse:min-h-11";
 const ghost = " border border-white/25 px-3 py-2 text-sm hover:border-white active:border-yellow-400 disabled:opacity-40 pointer-coarse:min-h-11";
 const danger = " border border-rose-400/50 px-3 py-2 text-sm text-rose-300 hover:border-rose-300 disabled:opacity-40 pointer-coarse:min-h-11";
+// The deck's own actions (save, preview, clear, delete): small, to leave the card list the room.
+const small = " px-2.5 py-1 text-xs disabled:opacity-40 pointer-coarse:min-h-9";
 const mini = " border border-white/25 px-2 text-xs hover:border-yellow-400 pointer-coarse:min-h-9 pointer-coarse:px-3";
 
 /** Deck-list row colours, after each card type's frame: light yellow normal monsters, darker
@@ -285,6 +287,12 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
     if (deck) load(deck, false);
     else { setDraft({ ...emptyDraft(), ownerId: foreign ? undefined : draft.ownerId, ownerName: foreign ? undefined : draft.ownerName }); notify(null); }
   };
+  /** A new, empty deck, for whoever this one is for (unsaved changes asked about first). */
+  const startNew = () => {
+    if (dirty && !confirm(`"${draft.name}" has unsaved changes. Start a new deck and lose them?`)) return;
+    setDraft({ ...emptyDraft(), ownerId: draft.ownerId, ownerName: draft.ownerName });
+    notify(null);
+  };
   /** Starts a new deck for someone: "" is ourselves. */
   const startFor = (id: string) => {
     const person = targets.find((t) => t.id === id);
@@ -372,9 +380,18 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
             <button className={mini} onClick={() => showProfile(draft.ownerName)}>← Their page</button>
           </div>
         )}
-        <div className="flex gap-2">
-          <input className={`${field} flex-1`} value={draft.name} maxLength={40} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
-          <button className={ghost} onClick={() => { setDraft({ ...emptyDraft(), ownerId: draft.ownerId, ownerName: draft.ownerName }); notify(null); }}>New</button>
+        <div className="flex items-start gap-2">
+          <DeckCombo
+            name={draft.name}
+            onName={(name) => setDraft({ ...draft, name })}
+            currentId={draft.id}
+            mine={mine}
+            made={made}
+            onPick={pick}
+            onNew={startNew}
+          />
+          {/* In the phone's deck sheet: closes it. */}
+          <button className={`${mini} self-stretch lg:hidden`} onClick={() => setDeckOpen(false)} aria-label="Close the deck">✕</button>
         </div>
         <div className="flex flex-wrap items-center gap-3 text-xs">
           <b className={filled === CAPACITY ? "text-emerald-300" : "text-yellow-300"}>{filled}/{CAPACITY}</b>
@@ -456,10 +473,10 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button className={button} disabled={!!problem || busy} onClick={save}>{draft.id ? "Save changes" : "Save deck"}</button>
-          <button className={ghost} disabled={filled === 0} onClick={() => setPreviewOpen(true)}>👁 Preview</button>
+          <button className={`bg-yellow-600 font-bold text-black hover:bg-yellow-500 ${small}`} disabled={!!problem || busy} onClick={save}>Save</button>
+          <button className={`border border-white/25 hover:border-white ${small}`} disabled={filled === 0} onClick={() => setPreviewOpen(true)}>👁 Preview</button>
           <button
-            className={ghost}
+            className={`border border-white/25 hover:border-white ${small}`}
             disabled={filled === 0}
             title="Take every card, the fusion deck and the leader out of this deck"
             onClick={() => {
@@ -468,29 +485,13 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
               }
             }}
           >🗑 Clear</button>
-          {draft.id && <button className={danger} onClick={destroy}>Delete</button>}
+          {draft.id && <button className={`border border-rose-400/50 text-rose-300 hover:border-rose-300 ${small}`} onClick={destroy}>Delete</button>}
           {problem && <span className="text-xs text-white/50">{problem}</span>}
         </div>
 
         <div className="max-h-[30%] shrink-0 overflow-y-auto overscroll-contain text-xs lg:max-h-56">
-          <p className="text-white/60">Your decks</p>
-          {mine.length === 0 && <p className="text-white/40">None yet.</p>}
-          {mine.map((deck) => (
-            <div key={deck.id} className="flex items-center gap-2 border-t border-white/10 py-1">
-              <span className="flex-1 truncate">{deck.name}{deck.madeByName && <span className="text-white/40"> · made by {deck.madeByName}</span>}</span>
-              <span className="text-white/50">{deck.deckCost}</span>
-              <button className={mini} onClick={() => load(deck, false)}>Edit</button>
-            </div>
-          ))}
-          {made.length > 0 && <p className="mt-2 text-white/60">Decks you made for friends</p>}
-          {made.map((deck) => (
-            <div key={deck.id} className="flex items-center gap-2 border-t border-white/10 py-1">
-              <span className="flex-1 truncate">{deck.name} <span className="text-white/40">· for {deck.ownerName}</span></span>
-              <span className="text-white/50">{deck.deckCost}</span>
-              <button className={mini} onClick={() => load(deck, false)}>Edit</button>
-            </div>
-          ))}
-          <p className="mt-2 text-white/60">Starter decks</p>
+          {/* Your own decks are in the name's dropdown (see DeckCombo); the starters are copied from here. */}
+          <p className="text-white/60">Starter decks</p>
           {starters.map((deck) => (
             <div key={deck.id} className="flex items-center gap-2 border-t border-white/10 py-1" title={deck.description}>
               <span className="flex-1 truncate">{deck.name}</span><span className="text-white/50">{deck.deckCost}</span>
@@ -504,12 +505,16 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 lg:grid lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-3">
       <section className={`${panel} min-h-0 flex-1 gap-2 p-2 sm:p-3 lg:gap-3 lg:p-4`}>
-        {/* Quick deck switch: open any of your decks without going through the deck panel. */}
+        {/* Quick deck switch: open any of your decks without going through the deck panel.
+            Phones keep the search beside it, on one row. */}
+        <div className="flex items-center gap-1.5 lg:contents">
         {!guest && (
-          <label className="flex items-center gap-2 text-xs text-white/60">
-            <span className="shrink-0">Deck</span>
+          // flex-1 only shares the phone's row with the search: on large screens the row is gone
+          // (lg:contents) and it would stretch down the panel's column instead.
+          <label className="flex min-w-0 flex-1 items-center gap-2 text-xs text-white/60 lg:flex-none">
+            <span className="shrink-0 max-lg:hidden">Deck</span>
             <select
-              className={`${filter} flex-1 font-semibold text-yellow-200 lg:flex-none lg:min-w-64`}
+              className={`${filter} min-w-0 flex-1 font-semibold text-yellow-200 lg:flex-none lg:min-w-64`}
               value={draft.id && savedDeck ? draft.id : ""}
               onChange={(e) => pick(e.target.value)}
               aria-label="Switch deck"
@@ -526,11 +531,13 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
                 </optgroup>
               )}
             </select>
-            {dirty && <span className="shrink-0 text-yellow-300/80" title="Unsaved changes">● unsaved</span>}
+            {dirty && <span className="shrink-0 text-yellow-300/80" title="Unsaved changes">●<span className="max-lg:hidden"> unsaved</span></span>}
           </label>
         )}
+          <input className={`${filter} min-w-0 flex-1 lg:hidden`} placeholder="Search…" aria-label="Search name or effect" value={search} onChange={(e) => setSearch(e.target.value)} />
+        </div>
         <div className="flex flex-wrap gap-1 lg:gap-2">
-          <input className={`${filter} w-full lg:w-auto lg:flex-[1_1_10rem]`} placeholder="Search name or effect…" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <input className={`${filter} max-lg:hidden lg:flex-[1_1_10rem]`} placeholder="Search name or effect…" value={search} onChange={(e) => setSearch(e.target.value)} />
           <select className={`${filter} flex-1 lg:flex-none`} value={kind} onChange={(e) => setKind(e.target.value)}>
             <option value="">All kinds</option>
             {KIND_ORDER.map((k) => <option key={k} value={k}>{k}</option>)}
@@ -647,10 +654,6 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
           onClick={() => setDeckOpen(false)}
         >
           <div className={`${panel} min-h-0 flex-1`} onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between">
-              <b className="text-yellow-300">Your deck</b>
-              <button className={mini} onClick={() => setDeckOpen(false)} aria-label="Close the deck">✕ Close</button>
-            </div>
             {deckPanel}
           </div>
         </div>
@@ -714,6 +717,81 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
  * first, then each copy of each card in the deck list's order. Tapping a card
  * opens it in the inspector, which sits above this.
  */
+/**
+ * The deck's name, typed in place, with a dropdown beside it: switch to any
+ * saved deck, or start a new one. The list opens below, in the flow of the
+ * panel, so a scrolling sheet never clips it.
+ */
+function DeckCombo({ name, onName, currentId, mine, made, onPick, onNew }: {
+  name: string; onName: (name: string) => void; currentId?: string;
+  mine: DeckSummary[]; made: DeckSummary[];
+  onPick: (id: string) => void; onNew: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  // A tap or click anywhere else, or Escape, closes the list.
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  const choose = (act: () => void) => { setOpen(false); act(); };
+  const row = "flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-yellow-600/20 pointer-coarse:min-h-10";
+  const option = (d: DeckSummary, note: string) => (
+    <li key={d.id} role="option" aria-selected={d.id === currentId}>
+      <button type="button" className={`${row} ${d.id === currentId ? "text-yellow-200" : ""}`} onClick={() => choose(() => onPick(d.id))}>
+        <span className="w-3 shrink-0 text-yellow-300">{d.id === currentId ? "✓" : ""}</span>
+        <span className="min-w-0 flex-1 truncate">{d.name}</span>
+        <span className="shrink-0 text-xs text-white/50">{note}</span>
+      </button>
+    </li>
+  );
+  return (
+    <div ref={box} className="min-w-0 flex-1">
+      <div className="flex">
+        <input
+          className={`${field} min-w-0 flex-1`}
+          value={name}
+          maxLength={40}
+          placeholder="Deck name"
+          onChange={(e) => onName(e.target.value)}
+          role="combobox"
+          aria-label="Deck name"
+          aria-expanded={open}
+          aria-controls="deck-combo-list"
+          aria-autocomplete="none"
+          onKeyDown={(e) => { if (e.key === "ArrowDown" && e.altKey) setOpen(true); }}
+        />
+        <button
+          type="button"
+          className="shrink-0 border border-l-0 border-white/20 bg-black/60 px-3 text-yellow-300 hover:bg-yellow-600/20"
+          onClick={() => setOpen((o) => !o)}
+          aria-label={open ? "Close the deck list" : "Open the deck list"}
+          aria-expanded={open}
+        >
+          <span aria-hidden className={`inline-block transition-transform ${open ? "rotate-180" : ""}`}>▾</span>
+        </button>
+      </div>
+      {open && (
+        <ul id="deck-combo-list" role="listbox" aria-label="Decks" className="max-h-60 overflow-y-auto overscroll-contain border border-t-0 border-white/20 bg-black/95">
+          <li role="option" aria-selected={false}>
+            <button type="button" className={`${row} font-bold text-yellow-300`} onClick={() => choose(onNew)}>
+              <span className="w-3 shrink-0">＋</span>New deck
+            </button>
+          </li>
+          {mine.length > 0 && <li role="presentation" className="border-t border-white/10 px-3 pt-1.5 text-[11px] uppercase tracking-wider text-white/40">Your decks</li>}
+          {mine.map((d) => option(d, `${d.deckCost}`))}
+          {made.length > 0 && <li role="presentation" className="border-t border-white/10 px-3 pt-1.5 text-[11px] uppercase tracking-wider text-white/40">Made for friends</li>}
+          {made.map((d) => option(d, `for ${d.ownerName}`))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function DeckPreview({ name, leader, cards, fusions, rituals, filled, cost, onOpen, onClose }: {
   name: string; leader?: number; cards: number[]; fusions: number[]; rituals: Ritual[]; filled: number; cost: number;
   onOpen: (num: number, list: number[]) => void; onClose: () => void;
@@ -1190,7 +1268,8 @@ export default function Builder() {
 
   return (
     <div className={`pointer-events-auto absolute inset-0 flex flex-col gap-2 overscroll-contain bg-black/40 p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] pt-(--menu-top) font-mono text-white lg:gap-3 lg:overflow-hidden lg:p-3 lg:pt-(--menu-top) lg:pr-[max(0.75rem,env(safe-area-inset-right))] ${screen === "maps" ? "overflow-y-auto" : "overflow-hidden"}`}>
-      <header className="flex flex-col gap-1.5 lg:flex-row lg:flex-wrap lg:items-center lg:gap-2">
+      {/* Large screens only: on phones the title and who is signed in would only take room from the cards. */}
+      <header className="flex flex-col gap-1.5 max-lg:hidden lg:flex-row lg:flex-wrap lg:items-center lg:gap-2">
         <h1 className="max-lg:hidden text-lg font-bold leading-tight text-yellow-300 lg:order-2 lg:mr-2 lg:pr-0 lg:text-xl">{screen === "maps" ? "Map editor" : "Deck builder"}</h1>
         <div className="flex items-center gap-1.5 lg:contents">
           <span className="ml-auto truncate text-[11px] text-white/60 lg:order-4 lg:text-xs">{user.name}{user.guest && " (guest)"}</span>

@@ -12,16 +12,20 @@
  * Nothing is computed here: steps only decide when to show what the server
  * already said happened.
  *
- * When the shows fall behind (a fast bot, a tab that was hidden) the director
- * hurries: steps skip their waits and only make their changes, until it has
- * caught up. A step can never hold the duel up for longer than its cap.
+ * When the shows fall behind (a fast bot, a flurry of plays) they simply queue
+ * and play at normal speed, one after another: a sped-up catch-up made the
+ * duel hard to follow. Only when nobody can watch (a hidden tab draws no frames, a phone used as a
+ * controller has no board) does the director hurry: steps skip their waits and
+ * only make their changes. A step can never hold the duel up for longer than its cap.
  */
+
+import { paced } from './pace';
 
 /** One show: the server update applied first, then its steps in order. */
 export type Show = (run: ShowRun) => Promise<void>;
 
 export interface ShowRun {
-  /** True when there is no time to watch: skip the waiting, make the changes. */
+  /** True when nobody can watch (a hidden tab, no board on this screen): skip the waiting, make the changes. */
   readonly hurry: boolean;
   /** False once the director was reset: the show should stop, changing nothing more. */
   readonly live: boolean;
@@ -29,8 +33,6 @@ export interface ShowRun {
   step(play: () => Promise<void> | void, capMs?: number): Promise<void>;
 }
 
-/** Shows waiting beyond this many and the director hurries to catch up. */
-const HURRY_BACKLOG = 2;
 /** The longest any one step may hold the duel (a stalled animation must never hang it). */
 const DEFAULT_CAP_MS = 6000;
 
@@ -99,13 +101,13 @@ class Director {
   }
 
   private hurried(epoch: number) {
-    return epoch !== this.epoch || this.waiting > HURRY_BACKLOG || hidden() || !this.watched();
+    return epoch !== this.epoch || hidden() || !this.watched();
   }
 
   private async step(epoch: number, play: () => Promise<void> | void, capMs: number) {
     if (epoch !== this.epoch) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const cap = new Promise<void>((resolve) => { timer = setTimeout(resolve, capMs); });
+    const cap = new Promise<void>((resolve) => { timer = setTimeout(resolve, paced(capMs)); });
     const away = whenHidden();
     try {
       await Promise.race([Promise.resolve().then(play), cap, away.hidden]);
@@ -118,6 +120,6 @@ class Director {
 
 export const director = new Director();
 
-/** Waits `ms`, or not at all when hurrying. */
+/** Waits `ms` (shorter while animations play fast), or not at all when hurrying. */
 export const pause = (run: ShowRun, ms: number) =>
-  run.hurry || ms <= 0 ? Promise.resolve() : new Promise<void>((resolve) => setTimeout(resolve, ms));
+  run.hurry || ms <= 0 ? Promise.resolve() : new Promise<void>((resolve) => setTimeout(resolve, paced(ms)));

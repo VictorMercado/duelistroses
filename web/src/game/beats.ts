@@ -1,4 +1,4 @@
-import type { CardView, GameEvent, GameView } from '@/net/protocol';
+import type { CardView, GameEvent, GameView, SeatView } from '@/net/protocol';
 import type { TerrainArea } from '@/stores/stageStore';
 import { catalogCard } from './catalog';
 
@@ -37,8 +37,8 @@ export function splitBeats(events: GameEvent[]): GameEvent[][] {
  * showed before the update (a card we predicted playing included, so it is
  * not hidden again).
  */
-export function initialStage(prior: GameView | null, next: GameView, events: GameEvent[]): { withheld: number[]; ghosts: CardView[]; staged: CardView[]; terrain: string[] | null; } {
-  if (!prior || !events.length) return { withheld: [], ghosts: [], staged: [], terrain: null };
+export function initialStage(prior: GameView | null, next: GameView, events: GameEvent[]): { withheld: number[]; ghosts: CardView[]; staged: CardView[]; terrain: string[] | null; fallen: SeatView[]; } {
+  if (!prior || !events.length) return { withheld: [], ghosts: [], staged: [], terrain: null, fallen: [] };
   // The ground the update reshapes keeps its old terrain until the step that changes it.
   const reshaped = events.some((e) => e.type === 'terrain') && prior.tiles.length === next.tiles.length && prior.tiles.some((t, i) => t !== next.tiles[i]);
   const before = new Map(prior.cards.map((c) => [c.id, c]));
@@ -51,6 +51,10 @@ export function initialStage(prior: GameView | null, next: GameView, events: Gam
     const was = before.get(e.cardId);
     if (e.type === 'destroyed' && was && !after.has(e.cardId)) ghosts.set(e.cardId, was);
   }
+  // A duelist knocked out keeps their deck leader, and the cards that leave
+  // with them, on the board until the step that knocks them out (see ShadowRealm).
+  const fallen = fallenSeats(events, prior);
+  for (const c of leavingWith(fallen, prior, next)) if (!ghosts.has(c.id)) ghosts.set(c.id, c);
   const staged: CardView[] = [];
   for (const c of next.cards) {
     const was = before.get(c.id);
@@ -59,7 +63,22 @@ export function initialStage(prior: GameView | null, next: GameView, events: Gam
       staged.push({ ...was });
     }
   }
-  return { withheld: [...withheld], ghosts: [...ghosts.values()], staged, terrain: reshaped ? [...prior.tiles] : null };
+  return { withheld: [...withheld], ghosts: [...ghosts.values()], staged, terrain: reshaped ? [...prior.tiles] : null, fallen };
+}
+
+/** The seats an update's events knock out, as they stood before it. */
+function fallenSeats(events: GameEvent[], prior: GameView | null): SeatView[] {
+  if (!prior) return [];
+  const out = new Set(events.filter((e) => e.type === 'eliminated').map((e) => e.seat));
+  return prior.seats.filter((s) => s.alive && out.has(s.index));
+}
+
+/** The cards of knocked-out seats that the update takes off the board without a word (see engine's eliminate). */
+function leavingWith(fallen: SeatView[], prior: GameView, next: GameView): CardView[] {
+  if (!fallen.length) return [];
+  const seats = new Set(fallen.map((s) => s.index));
+  const after = new Set(next.cards.map((c) => c.id));
+  return prior.cards.filter((c) => seats.has(c.owner) && !after.has(c.id));
 }
 
 /**
@@ -74,6 +93,7 @@ export function stageStep(step: GameEvent[], prior: GameView | null, next: GameV
   moves: { id: number; x: number; y: number; final?: CardView; }[];
   positions: { id: number; defense: boolean; }[];
   land?: { tiles: string[]; areas: TerrainArea[]; };
+  out: number[];
 } {
   const before = new Set(prior?.cards.map((c) => c.id));
   const afterMap = new Map(next.cards.map((c) => [c.id, c]));
@@ -98,7 +118,10 @@ export function stageStep(step: GameEvent[], prior: GameView | null, next: GameV
   // An area as wide as the event's radius (a shuffle, everywhere).
   const areas: TerrainArea[] = step.filter((e) => e.type === 'terrain')
     .map((e) => ({ x: e.x, y: e.y, radius: e.text === 'shuffle' ? null : e.amount ?? 0 }));
-  return { reveal, drop, add, flip, moves, positions, land: areas.length ? { tiles: next.tiles, areas } : undefined };
+  // A duelist knocked out: their leader goes (into the shadow realm), and their cards with it.
+  const fallen = fallenSeats(step, prior);
+  if (prior) for (const c of leavingWith(fallen, prior, next)) drop.push(c.id);
+  return { reveal, drop, add, flip, moves, positions, land: areas.length ? { tiles: next.tiles, areas } : undefined, out: fallen.map((s) => s.index) };
 }
 
 /** A card that comes and goes within one update, drawn from the event that put it down. */

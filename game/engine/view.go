@@ -408,6 +408,35 @@ func (g *Game) LegalActions(seat int) []Action {
 				out = append(out, Action{Type: ActSummon, CardIDs: []int{c.ID}, X: p.X, Y: p.Y})
 			}
 		}
+		// 2-card hand combos (fusions and monster + power-up) onto empty squares.
+		type pairKey struct{ a, b int }
+		seenPairs := map[pairKey]bool{}
+		for i := 0; i < len(s.Hand); i++ {
+			for j := i + 1; j < len(s.Hand); j++ {
+				ca, cb := s.Hand[i], s.Hand[j]
+				if !g.worthCombining(ca.Def, cb.Def) {
+					continue
+				}
+				ka, kb := ca.Def.Num, cb.Def.Num
+				if ka > kb {
+					ka, kb = kb, ka
+				}
+				if seenPairs[pairKey{ka, kb}] {
+					continue
+				}
+				seenPairs[pairKey{ka, kb}] = true
+				running, cost, ok := g.mergePlan(nil, []*Card{ca, cb})
+				if !ok || cost > s.Stars || g.roomFor(seat, running.IsMonster(), nil) != nil {
+					continue
+				}
+				for _, p := range tiles {
+					if g.Board[p] != nil {
+						continue
+					}
+					out = append(out, Action{Type: ActSummon, CardIDs: []int{ca.ID, cb.ID}, X: p.X, Y: p.Y})
+				}
+			}
+		}
 	}
 
 	for _, c := range g.boardCards() {
@@ -429,6 +458,29 @@ func (g *Game) LegalActions(seat int) []Action {
 		for _, p := range targets {
 			out = append(out, Action{Type: ActMove, CardID: c.ID, X: p.X, Y: p.Y})
 		}
+		// Flip-and-move for face-down monsters that gain extra reach when revealed.
+		if c.FaceDown && c.Def.IsMonster() {
+			normal := make(map[Pos]bool, len(targets))
+			for _, p := range targets {
+				normal[p] = true
+			}
+			c.FaceDown = false
+			var flipTargets []Pos
+			for p := range g.MoveTargets(c) {
+				if normal[p] {
+					continue
+				}
+				if occ := g.Board[p]; occ != nil && g.sameTeam(occ.Owner, seat) && !g.worthCombining(occ.Def, c.Def) {
+					continue
+				}
+				flipTargets = append(flipTargets, p)
+			}
+			c.FaceDown = true
+			sortPos(flipTargets)
+			for _, p := range flipTargets {
+				out = append(out, Action{Type: ActMove, CardID: c.ID, X: p.X, Y: p.Y, Flip: true})
+			}
+		}
 		if c.FaceDown && c.Def.Kind != KindTrap {
 			if c.Def.IsMonster() || g.canActivate(c) == nil {
 				out = append(out, Action{Type: ActFlip, CardID: c.ID})
@@ -436,6 +488,9 @@ func (g *Game) LegalActions(seat int) []Action {
 		}
 		if c.Def.IsMonster() {
 			out = append(out, Action{Type: ActPosition, CardID: c.ID, Defense: !c.Defense})
+			if c.FaceDown && !c.Defense && hasDefFaceUpAbility(c) {
+				out = append(out, Action{Type: ActPosition, CardID: c.ID, Defense: true, Flip: true})
+			}
 		}
 	}
 
@@ -456,6 +511,15 @@ func (g *Game) worthCombining(base, add *CardDef) bool {
 			return powerUpFitsDef(add, base)
 		}
 		return powerUpFitsDef(base, add)
+	}
+	return false
+}
+
+func hasDefFaceUpAbility(c *Card) bool {
+	for _, e := range c.abilities() {
+		if e.On == "aura" || e.On == "turn" || e.On == "flip" {
+			return true
+		}
 	}
 	return false
 }

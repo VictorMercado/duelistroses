@@ -457,6 +457,25 @@ func TestHandFusionWithoutRecipe(t *testing.T) {
 	}
 }
 
+// Cards marked together in the hand always merge: two spells with nothing in
+// common bonk, the newer one landing and the older one going to the graveyard,
+// which is how a player clears unwanted spells from their hand.
+func TestHandSpellsBonk(t *testing.T) {
+	for _, nums := range [][2]int{{20, 21}, {1, 26}} {
+		g := duel(t, 1, 4)
+		s := g.Seats[0]
+		older, newer := g.newCard(nums[0], 0), g.newCard(nums[1], 0)
+		s.Hand = append(s.Hand, older, newer)
+		must(t, g, 0, Action{Type: ActSummon, CardIDs: []int{older.ID, newer.ID}, X: 0, Y: -2})
+		if older.OnBoard || newer.Pos != (Pos{0, -2}) {
+			t.Fatalf("%v: older on board %v, newer at %v", nums, older.OnBoard, newer.Pos)
+		}
+		if len(s.Graveyard) != 1 || s.Graveyard[0] != nums[0] {
+			t.Fatalf("%v: graveyard %v", nums, s.Graveyard)
+		}
+	}
+}
+
 // Two fusion spells marked onto your own monster on a summoning square: each
 // fuses in turn with what the one before made.
 func TestFusionSpellsOntoFieldMonster(t *testing.T) {
@@ -492,12 +511,15 @@ func TestFusionSpellsOntoFieldMonster(t *testing.T) {
 		t.Fatalf("double equip: ATK %d", g.here(grunt))
 	}
 
-	// Without a card of yours on the square, two spells still cannot combine.
+	// Without a card of yours on the square, two spells bonk: the newer lands.
 	g = duel(t)
 	s = g.Seats[0]
 	morph, ascend = g.newCard(60, 0), g.newCard(61, 0)
 	s.Hand = append(s.Hand, morph, ascend)
-	refuse(t, g, 0, Action{Type: ActSummon, CardIDs: []int{morph.ID, ascend.ID}, X: 0, Y: -2})
+	must(t, g, 0, Action{Type: ActSummon, CardIDs: []int{morph.ID, ascend.ID}, X: 0, Y: -2})
+	if g.Board[Pos{0, -2}] != ascend || morph.OnBoard {
+		t.Fatalf("two spells bonk: board %+v", g.Board[Pos{0, -2}])
+	}
 }
 
 // The seat to move sees what each of its monsters would fight with on every

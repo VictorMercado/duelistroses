@@ -552,11 +552,13 @@ func (g *Game) beginTurn() {
 		for _, a := range g.auras("starsPlus") {
 			if g.sameTeam(a.src.Owner, s.Index) {
 				gain++
+				g.emit(Event{Type: "stars", Seat: s.Index, CardID: a.src.ID, Num: cardNum(a.src.Def.Num), X: s.Leader.X, Y: s.Leader.Y, Amount: 1, Op: "starsPlus", Text: a.src.Def.Name})
 			}
 		}
 		for _, a := range g.auras("starsMinus") {
 			if !g.sameTeam(a.src.Owner, s.Index) {
 				gain--
+				g.emit(Event{Type: "stars", Seat: s.Index, CardID: a.src.ID, Num: cardNum(a.src.Def.Num), X: s.Leader.X, Y: s.Leader.Y, Amount: -1, Op: "starsMinus", Text: a.src.Def.Name})
 			}
 		}
 		s.Stars += max(gain, 0)

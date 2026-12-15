@@ -59,6 +59,10 @@ export interface DeckSummary {
   /** Who built it for its owner (a friend or an administrator); absent when the owner did. */
   madeById?: string; madeByName?: string;
 }
+/** Metadata for a bot-exclusive boss deck (its 40-card list is never exposed to players). */
+export interface BotDeckSummary {
+  id: string; name: string; leaderNum: number; deckCost: number; description?: string; botOnly: boolean;
+}
 /** `preset`: a default map from the server's content/data/maps.json, the same for everyone and read-only. */
 export interface MapSummary { id: string; name: string; size: number; tiles: string[]; isPublic?: boolean; ownerId?: string; ownerName: string; preset?: boolean; }
 /** ownerId, on a new deck, builds it for a friend (or anyone, for an administrator). */
@@ -367,6 +371,7 @@ const json = (method: string, body: unknown): RequestInit => ({ method, body: JS
 export const loadCatalog = (fresh = false) =>
   request<{ version: string; cards: CatalogCard[]; fusions: FusionRecipe[]; }>(`${GAME_URL}/api/cards`, fresh ? { cache: 'no-cache' } : {});
 export const starterDecks = () => request<DeckSummary[]>(`${GAME_URL}/api/decks/starter`);
+export const listBotDecks = () => request<BotDeckSummary[]>(`${GAME_URL}/api/decks/bot`);
 export const myDecks = (token: string) => request<DeckSummary[]>(`${GAME_URL}/api/decks`, {}, token);
 /** Decks we built for other people. */
 export const decksMadeByMe = (token: string) => request<DeckSummary[]>(`${GAME_URL}/api/decks?made=1`, {}, token);

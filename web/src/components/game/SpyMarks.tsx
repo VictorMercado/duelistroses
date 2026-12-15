@@ -1,3 +1,4 @@
+import { paced } from "@/game/pace";
 import { Suspense, useEffect, useState } from "react";
 import { useThree } from "@react-three/fiber";
 import { Text } from "@react-three/drei";
@@ -42,7 +43,7 @@ export default function SpyMarks({ liftAt, upright }: { liftAt: (x: number, y: n
       setShowing(true);
       invalidate();
       clearTimeout(timer);
-      timer = setTimeout(() => { setShowing(false); invalidate(); }, SPY_SHOW_MS);
+      timer = setTimeout(() => { setShowing(false); invalidate(); }, paced(SPY_SHOW_MS));
     });
     return () => { unsubscribe(); clearTimeout(timer); };
   }, [invalidate]);

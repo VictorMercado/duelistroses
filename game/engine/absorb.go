@@ -95,7 +95,7 @@ func (g *Game) absorb(c, target *Card) {
 	target.OnBoard = false
 	c.Absorbed = target
 	g.emit(Event{Type: "destroyed", Seat: target.Owner, CardID: target.ID, Num: cardNum(target.Def.Num), X: target.Pos.X, Y: target.Pos.Y, Text: "absorbed"})
-	g.announce(c, c.AbsorbAtk)
+	g.announceOp(c, "absorb", c.AbsorbAtk)
 }
 
 // shieldWith destroys the monster c absorbed in its place, when c loses a

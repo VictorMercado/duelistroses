@@ -521,7 +521,7 @@ class Session {
     if (run.live) {
       finishBattle();
       const st = useStageStore.getState();
-      if (st.terrain || st.staged.length) useStageStore.setState({ terrain: null, staged: [] });
+      if (st.terrain || st.staged.length || st.fallen.length) useStageStore.setState({ terrain: null, staged: [], fallen: [] });
     }
   }
 
@@ -617,6 +617,8 @@ class Session {
       const tiles = useStageStore.getState().terrain ?? ctx.view.tiles;
       const terrain = terrainAt({ size: ctx.view.size, tiles }, battleAttack.x, battleAttack.y);
       const damageEvt = hit ?? step.find((e) => e.type === 'damage' && e.text === 'battle');
+      const attBonusEvt = step.find((e) => e.type === 'battleBonus' && e.cardId === battleAttack.cardId && (e.amount ?? 0) !== 0);
+      const defBonusEvt = !direct ? step.find((e) => e.type === 'battleBonus' && e.cardId === battleAttack.target && (e.amount ?? 0) !== 0) : undefined;
       const done = showBattle({
         terrain,
         attacker: {
@@ -629,6 +631,7 @@ class Session {
           bonus: attDelta,
           rarity: attCard?.rarity,
           defense: false,
+          battleBonus: attBonusEvt ? { amount: attBonusEvt.amount!, vs: attBonusEvt.text ?? '' } : undefined,
           fell: step.some((e) => isDestruction(e) && e.cardId === battleAttack.cardId),
         },
         defender: {
@@ -643,6 +646,7 @@ class Session {
           defense: defDefense,
           leader: direct,
           team: leader?.team,
+          battleBonus: defBonusEvt ? { amount: defBonusEvt.amount!, vs: defBonusEvt.text ?? '' } : undefined,
           fell: !direct && step.some((e) => isDestruction(e) && e.cardId === battleAttack.target),
         },
         damage: damageEvt && (damageEvt.amount ?? 0) > 0
@@ -663,6 +667,8 @@ class Session {
     if (!run.hurry && !battleAttack && step.some((e) => e.type === 'attack')) await run.step(() => whenUnheld(), 4000);
     // The ground a field spell reshapes falls away and the new rises before what follows (see GameBoard's Tiles).
     if (!run.hurry && step.some((e) => e.type === 'terrain')) await run.step(() => untilShifted(), 4000);
+    // A duelist knocked out is dragged into the shadow realm (see ShadowRealm) before anything after it, the result included.
+    if (!run.hurry && step.some((e) => e.type === 'eliminated')) await run.step(() => whenUnheld(), 6000);
     if (casts && (step.some(isDestruction) || flashHeld())) {
       // The spell's effect and the cards it destroys hold the popups while
       // they play (see holdFlash); otherwise it glows where it was cast a moment.

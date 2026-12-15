@@ -97,6 +97,8 @@ export interface GameView {
   turnCount: number;
   /** The round being played, from 1: every duelist still in has one turn a round. Missing from an older server. */
   round?: number;
+  /** The round after which the duel is decided on LP (0 or absent: unlimited). */
+  maxRounds?: number;
   winnerTeam: number;
   maxStars: number;
   /** Field limits per duelist (a team shares maxMonsters × its duelists). Missing from an older server. */
@@ -133,6 +135,7 @@ export interface GameEvent {
   y: number;
   amount?: number;
   text?: string;
+  op?: string;
   /** A fusionChain event's merges, in order. */
   steps?: ChainStep[];
   /**

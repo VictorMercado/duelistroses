@@ -1,8 +1,13 @@
 import { Component, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { useTexture } from "@react-three/drei";
-import { AdditiveBlending, BufferAttribute, BufferGeometry, CanvasTexture, Group, LinearMipmapLinearFilter, Mesh, MeshBasicMaterial, Path, PlaneGeometry, RepeatWrapping, Shape, ShapeGeometry, SRGBColorSpace, Vector2, Vector3, type Texture } from "three";
+import { AdditiveBlending, BufferAttribute, BufferGeometry, CanvasTexture, Group, LinearMipmapLinearFilter, Mesh, MeshBasicMaterial, PlaneGeometry, RepeatWrapping, SRGBColorSpace, Vector3, type Texture } from "three";
 import YugiohCard, { WarmCardFont } from "./YugiohCard";
+import { LeaderArt, LeaderPiece } from "./LeaderPiece";
+import ShadowRealmEffect from "./ShadowRealm";
+import MonsterEffectsHub from "./effects/MonsterEffects";
+import SpellEffectsHub from "./effects/SpellEffects";
+import TrapEffectsHub from "./effects/TrapEffects";
 import SpellCastsEffect from "./SpellCasts";
 import DestructionsEffect from "./Destructions";
 import RitualRitesEffect from "./RitualRites";
@@ -38,12 +43,13 @@ import { ASSET_URL, ROSE_EMBLEMS, SEAT_COLORS } from "@/const";
 import { selectPerspective, useGameStore } from "@/stores/gameStore";
 import { useUIStore } from "@/stores/uiStore";
 import { useMenuStore } from "@/stores/menuStore";
+import { useReplayStore } from "@/net/replay";
 import { pointTile, selectionOf, useInteraction } from "@/game/interaction";
 import type { GameView, Pos, Selection } from "@/net/protocol";
 import { ease } from "@/game/motion";
 import { playSfxAlone } from "@/game/sfx";
 import { BOARD_ROTATION, displayRotation } from "@/game/orientation";
-import { cardArt, catalogCard, toRenderCard } from "@/game/catalog";
+import { catalogCard, toRenderCard } from "@/game/catalog";
 import { useArenaView } from "@/game/arenaDisplay";
 import { FOREST_TREE_HEIGHT, LABYRINTH_WALL_HEIGHT, liftAt, MOUNTAIN_HEIGHT, TOON_BOOK_HEIGHT } from "@/game/terrain";
 
@@ -84,14 +90,6 @@ class CardGuard extends Component<{ children: ReactNode; }, { failed: boolean; }
 
 // One geometry for every flat square on the board.
 const SQUARE = new PlaneGeometry(1, 1);
-// A square outline one unit across, its band LEADER_FRAME wide: the seat-coloured frame round a deck leader.
-const LEADER_FRAME = 0.06;
-const FRAME = (() => {
-  const h = 0.5, i = 0.5 - LEADER_FRAME;
-  const outer = new Shape([new Vector2(-h, -h), new Vector2(h, -h), new Vector2(h, h), new Vector2(-h, h)]);
-  outer.holes.push(new Path([new Vector2(-i, -i), new Vector2(-i, i), new Vector2(i, i), new Vector2(i, -i)]));
-  return new ShapeGeometry(outer);
-})();
 
 // The mountain is drawn in relief: its artwork doubles as a height map
 // (brighter is higher). Vertices per side of the mesh, shared by every mountain square.
@@ -411,6 +409,10 @@ const MirrorForce = memo(MirrorForceEffect);
 const AttackSlashes = memo(AttackSlashesEffect);
 const Exodia = memo(ExodiaEffect);
 const LeaderStrikes = memo(LeaderStrikesEffect);
+const ShadowRealm = memo(ShadowRealmEffect);
+const MonsterEffects = memo(MonsterEffectsHub);
+const SpellEffects = memo(SpellEffectsHub);
+const TrapEffects = memo(TrapEffectsHub);
 
 /**
  * A tap on a board card: the square it stands on, looked up when tapped. One
@@ -838,27 +840,6 @@ function RemoteCursors() {
   );
 }
 
-// The leader's artwork sits on its rose, small enough that the rose shows all around it.
-// Card art is a little taller than wide (it fills 65 x 70 of a 68 x 98 card).
-const LEADER_ART = { w: 0.5, h: 0.54 };
-
-/** The deck leader's artwork (just the picture, not the whole card), lying on its emblem. */
-function LeaderArt({ num, facing }: { num: number; facing: number; }) {
-  // Artwork is sRGB; set as it loads so it is drawn exactly as painted.
-  const texture = useTexture(cardArt(num).art, (t) => { (Array.isArray(t) ? t : [t]).forEach((x) => { x.colorSpace = SRGBColorSpace; }); });
-  return (
-    <group position={[0, 0, 0.02]} rotation={[0, 0, facing]}>
-      {/* A thin dark frame keeps the picture readable against the rose. */}
-      <mesh geometry={SQUARE} scale={[LEADER_ART.w + 0.04, LEADER_ART.h + 0.04, 1]}>
-        <meshBasicMaterial color="#120c08" />
-      </mesh>
-      <mesh geometry={SQUARE} scale={[LEADER_ART.w, LEADER_ART.h, 1]} position={[0, 0, 0.002]}>
-        <meshBasicMaterial map={texture} toneMapped={false} />
-      </mesh>
-    </group>
-  );
-}
-
 /**
  * The menu's board: the chosen deck's leader in the middle square, its art
  * alone. The rose, frame and seat colour beneath it are for duels only.
@@ -931,7 +912,6 @@ const HIT_KNOCK = 0.09;
 
 /** A deck leader's emblem, gliding to wherever the server says it stands, and reeling when it loses LP. */
 function Leader({ seat, x, y, lift, team, mine, spectating, active, num, facing }: { seat: number; x: number; y: number; lift: number; team: number; mine: boolean; spectating: boolean; active: boolean; num: number; facing: number; }) {
-  const texture = useTexture(EMBLEMS[team % 2]);
   const group = useRef<Group>(null);
   const body = useRef<Group>(null);
   const hurt = useRef<Mesh>(null);
@@ -974,23 +954,12 @@ function Leader({ seat, x, y, lift, team, mine, spectating, active, num, facing 
   return (
     <group ref={group} position={start} onClick={onTap(x, y)}>
      <group ref={body}>
-      <mesh geometry={SQUARE} position={[0, 0, -0.01]}>
-        <meshBasicMaterial color={active ? "#ffe066" : spectating ? SEAT_COLORS[seat] ?? "#ffffff" : mine ? "#ffffff" : "#ff4343"} transparent opacity={active ? 0.9 : 0.55} />
-      </mesh>
-      <mesh geometry={SQUARE}>
-        <meshBasicMaterial map={texture} transparent alphaTest={0.1} />
-      </mesh>
-      {/* Framed in its seat's colour, like the badge on its cards. */}
-      <mesh geometry={FRAME} position={[0, 0, 0.005]} raycast={() => null}>
-        <meshBasicMaterial color={SEAT_COLORS[seat] ?? "#ffffff"} toneMapped={false} />
-      </mesh>
-      {catalogCard(num) && (
-        <CardGuard>
-          <Suspense fallback={null}>
-            <LeaderArt num={num} facing={facing} />
-          </Suspense>
-        </CardGuard>
-      )}
+      <LeaderPiece
+        seat={seat} team={team} num={num} facing={facing}
+        back={active ? "#ffe066" : spectating ? SEAT_COLORS[seat] ?? "#ffffff" : mine ? "#ffffff" : "#ff4343"}
+        backOpacity={active ? 0.9 : 0.55}
+        guard={(art) => <CardGuard>{art}</CardGuard>}
+      />
       {/* Turns red for a moment when it is hit. */}
       <mesh ref={hurt} geometry={SQUARE} position={[0, 0, 0.03]} raycast={() => null}>
         <meshBasicMaterial color="#ff2020" transparent opacity={0} depthWrite={false} blending={AdditiveBlending} toneMapped={false} />
@@ -1042,6 +1011,8 @@ export default function GameBoard() {
   const showTiles = useUIStore((s) => s.showTiles);
   const showCards = useUIStore((s) => s.showCards);
   const showPlayers = useUIStore((s) => s.showPlayers);
+  // A replay knows every face-down card: it shows them face up unless the viewer turns that off.
+  const peekFaceDown = useReplayStore((s) => s.doc !== null && s.peek);
   // The arena display turns the board as it is set to (see ArenaDisplay), as
   // does a sandbox trying the display out.
   const display = useArenaView();
@@ -1056,6 +1027,8 @@ export default function GameBoard() {
   const layoutView = useMemo(() => (duelLayout ? { size, tiles: duelLayout.split(",") } : null), [duelLayout, size]);
   // Cards the state took away at a step still to be played: drawn where they were, out of reach.
   const ghosts = useStageStore((s) => s.ghosts);
+  // Duelists knocked out at a step still to play: their leaders stand until it does (see ShadowRealm).
+  const fallen = useStageStore((s) => s.fallen);
   const staged = useStageStore((s) => s.staged);
   const shown = useMemo(() => {
     const lift = (x: number, y: number) => (layoutView ? liftAt(layoutView, x, y) : 0);
@@ -1105,9 +1078,10 @@ export default function GameBoard() {
         const sent = sentOrder?.cardId === rendered.id ? sentOrder : null;
         const flip = sent ? sent.flip : rendered.id === selectedId && stagedFlip;
         const position = sent ? sent.switchPosition : rendered.id === selectedId && stagedPosition;
-        const card = flip || position ? {
+        const peeked = peekFaceDown && rendered.isFaceDown && !rendered.hidden;
+        const card = flip || position || peeked ? {
           ...rendered,
-          isFaceDown: flip ? false : rendered.isFaceDown,
+          isFaceDown: flip || peeked ? false : rendered.isFaceDown,
           isDefenseMode: position ? !rendered.isDefenseMode : rendered.isDefenseMode,
         } : rendered;
         return (
@@ -1275,6 +1249,14 @@ export default function GameBoard() {
         />
       )}
 
+      {/* A duelist knocked out: their deck leader is dragged down into the shadow realm. */}
+      {playing && showPlayers && <ShadowRealm liftAt={liftOf} facingFor={facingFor} />}
+
+      {/* The effect animations of each kind of card, one hub apiece (see effects/). */}
+      {playing && showCards && <MonsterEffects size={size} liftAt={liftOf} facingFor={facingFor} isEnemy={isEnemyOwner} upright={upright} />}
+      {playing && showCards && <SpellEffects size={size} liftAt={liftOf} facingFor={facingFor} isEnemy={isEnemyOwner} upright={upright} />}
+      {playing && showCards && <TrapEffects size={size} liftAt={liftOf} facingFor={facingFor} isEnemy={isEnemyOwner} upright={upright} />}
+
       {/* No duel on: the deck chosen in the lobby shows its leader in the middle of the board. */}
       {!playing && menuLeader !== null && catalogCard(menuLeader) && (
         <CardGuard>
@@ -1291,7 +1273,7 @@ export default function GameBoard() {
       {showPlayers && seats?.map((s) => s.alive && s.index === turn && (
         <ReadyFrame key={`ready-${s.index}`} p={{ x: s.leaderX, y: s.leaderY }} z={0.06 + (layoutView ? liftAt(layoutView, s.leaderX, s.leaderY) : 0)} />
       ))}
-      {showPlayers && seats?.map((s) => s.alive && (
+      {showPlayers && [...(seats?.filter((s) => s.alive) ?? []), ...fallen].map((s) => (
         <Leader key={s.index} seat={s.index} x={s.leaderX} y={s.leaderY} lift={layoutView ? liftAt(layoutView, s.leaderX, s.leaderY) : 0} team={s.team} mine={s.team === myTeam} spectating={spectating} active={s.index === turn} num={s.leaderNum ?? -1} facing={CARD_FACING[s.index] ?? 0} />
       ))}
     </group>

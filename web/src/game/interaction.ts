@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import { selectRole, useGameStore, type Prediction } from '@/stores/gameStore';
+import { selectCanPause, selectRole, useGameStore, type Prediction } from '@/stores/gameStore';
+import { useSessionStore } from '@/stores/sessionStore';
 import { useUIStore } from '@/stores/uiStore';
 import { session } from '@/net/session';
 import { catalogCard } from '@/game/catalog';
@@ -72,6 +73,12 @@ interface InteractionState {
    * decides. Cleared by the answer (the state then shows it, or it was refused).
    */
   sentOrder: { id: number; cardId: number; flip: boolean; switchPosition: boolean; } | null;
+  /**
+   * Watching: the card a spectator selected to look at. When a player moves
+   * it, the cursor goes with it, so it stays selected. Cleared when the
+   * spectator moves the cursor themselves, or the card leaves the board.
+   */
+  followCard: number | null;
 }
 
 export const useInteraction = create<InteractionState>(() => ({
@@ -85,6 +92,7 @@ export const useInteraction = create<InteractionState>(() => ({
   device: 'keyboard',
   handSeat: -1,
   sentOrder: null,
+  followCard: null,
 }));
 
 // Every way of inspecting (a card, a deck leader, the ground) opens one of the
@@ -325,6 +333,13 @@ function pickUp(p: Pos, ctx: Ctx): boolean {
   return false;
 }
 
+/** Watching: select the card on p to keep an eye on (or nothing, on an empty square). */
+function followCardAt(p: Pos, ctx: Ctx) {
+  const card = cardAt(ctx.view, p);
+  if (card && get().followCard !== card.id) playSfx('select', 0.4);
+  set({ followCard: card ? card.id : null });
+}
+
 /**
  * Watching with every hand in view (an administrator, a duel between bots, a
  * replay): a tap on a deck leader selects it, so the action bar offers its
@@ -345,6 +360,14 @@ function pickHandSeat(p: Pos, ctx: Ctx): boolean {
 export function leaderHandSeat(view: GameView, seat: number, p: Pos): number {
   if (seat >= 0 || !view.reveal) return -1;
   return leaderAt(view, p)?.index ?? -1;
+}
+
+/** Watching with every hand in view: switches the open hand to `seat`'s (an empty hand shows empty). */
+export function showHandOf(seat: number) {
+  const view = useGameStore.getState().view;
+  if (!view?.reveal?.hands[seat]) return;
+  playSfx('select', 0.4);
+  set({ handSeat: seat, handIndex: 0, mode: { kind: 'hand', picked: [], target: null } });
 }
 
 /** Opens the hand, either to play into `target` or (with null) just to look at it. */
@@ -469,7 +492,14 @@ function handle(action: InputAction, device: InputDevice) {
   if (useGameStore.getState().display) return;
   if (get().device !== device) set({ device });
   const ctx = context();
-  if (!ctx || ctx.view.phase !== 'playing') return;
+  // Watching with every hand in view (a replay) keeps looking around after the duel ends.
+  if (!ctx || (ctx.view.phase !== 'playing' && !(ctx.seat < 0 && ctx.view.reveal))) return;
+  // Pause / resume (a duel against computer players), as the clock in the HUD does.
+  if (action === 'PAUSE') {
+    const game = useGameStore.getState();
+    if (ctx.view.phase === 'playing' && selectCanPause(game, useSessionStore.getState().user)) session.pause(!game.room?.paused);
+    return;
+  }
   // Nothing is played while the duel is paused (see PausedOverlay).
   if (useGameStore.getState().room?.paused) return;
   const state = get();
@@ -531,24 +561,29 @@ function handle(action: InputAction, device: InputDevice) {
 
   switch (mode.kind) {
     case 'browse': {
-      if (isDirection(action)) { moveCursor(action, ctx); return; }
+      if (isDirection(action)) { if (state.followCard !== null) set({ followCard: null }); moveCursor(action, ctx); return; }
       const card = cardAt(ctx.view, cursor);
       const mine = card && card.owner === ctx.seat && ctx.myTurn;
       switch (action) {
-        case 'CONFIRM': if (!pickUp(cursor, ctx) && !pickHandSeat(cursor, ctx)) refuse(); return;
+        case 'CONFIRM':
+          if (pickUp(cursor, ctx) || pickHandSeat(cursor, ctx)) return;
+          if (ctx.seat < 0 && card) { followCardAt(cursor, ctx); return; }
+          refuse();
+          return;
         case 'HAND': {
-          // Watching: the hand of the deck leader under the cursor, if that is where it is.
-          const owner = leaderHandSeat(ctx.view, ctx.seat, cursor);
-          if (owner >= 0) {
-            set({ handSeat: owner });
-            showHand(ctx, null, visibleHand(ctx.view, ctx.seat, useGameStore.getState().watch, owner));
+          // Watching with every hand in view (a replay, an administrator): the hand of the
+          // deck leader under the cursor, else the one last picked, else whoever's turn it is.
+          if (ctx.seat < 0 && ctx.view.reveal) {
+            const under = leaderHandSeat(ctx.view, ctx.seat, cursor);
+            const watch = useGameStore.getState().watch;
+            showHandOf(handOwner(ctx.view, ctx.seat, watch, under >= 0 ? under : state.handSeat));
             return;
           }
           startSummon(ctx);
           return;
         }
-        case 'NEXT': cycle(1, ctx); return;
-        case 'PREV': cycle(-1, ctx); return;
+        case 'NEXT': set({ followCard: null }); cycle(1, ctx); return;
+        case 'PREV': set({ followCard: null }); cycle(-1, ctx); return;
         case 'FLIP': case 'POSITION': {
           // Picks the card up with the change staged; Confirm on it commits.
           if (!card || !mine || !pickUp(cursor, ctx)) { refuse(); return; }
@@ -702,7 +737,7 @@ export function pointTile(x: number, y: number) {
   const ctx = context();
   if (!ctx || ctx.choosing) return;
   let { mode } = get();
-  set({ cursor: { x, y }, device: 'pointer' });
+  set({ cursor: { x, y }, device: 'pointer', followCard: null });
   // Tapping the board closes an open graveyard, and the tap counts as on the board.
   if (mode.kind === 'grave') { mode = { kind: 'browse' }; set({ mode }); backOut(); }
   if (mode.kind === 'hand') {
@@ -713,7 +748,11 @@ export function pointTile(x: number, y: number) {
     else { set({ mode: { kind: 'browse' } }); backOut(); }
     return;
   }
-  if (mode.kind === 'browse') { if (!pickUp({ x, y }, ctx)) pickHandSeat({ x, y }, ctx); return; }
+  if (mode.kind === 'browse') {
+    if (ctx.seat < 0) followCardAt({ x, y }, ctx);
+    if (!pickUp({ x, y }, ctx)) pickHandSeat({ x, y }, ctx);
+    return;
+  }
   dispatch('CONFIRM', 'pointer');
 }
 
@@ -864,7 +903,10 @@ function reconcile(answered: boolean) {
   // Only the answer to our own action ends the wait for it.
   const patch: Partial<InteractionState> = answered ? { busy: false } : {};
 
-  if (!ctx || ctx.view.phase !== 'playing') {
+  // Watching with every hand in view (a replay), hands stay open to look through: even
+  // an empty one (another seat's is a tap away), even once the duel has ended.
+  const seeAll = !!ctx && ctx.seat < 0 && !!ctx.view.reveal;
+  if (!ctx || (ctx.view.phase !== 'playing' && !seeAll)) {
     patch.mode = { kind: 'browse' };
   } else {
     const { mode } = state;
@@ -873,7 +915,7 @@ function reconcile(answered: boolean) {
       (mode.kind === 'card' && (!ctx.myTurn || !card || card.acted || card.owner !== ctx.seat)) ||
       (mode.kind === 'leader' && !ctx.myTurn) ||
       (mode.kind === 'place' && !canSummon(ctx)) ||
-      (mode.kind === 'hand' && (ctx.hand.length === 0 || (!!mode.target && !canSummon(ctx))));
+      (mode.kind === 'hand' && ((ctx.hand.length === 0 && !seeAll) || (!!mode.target && !canSummon(ctx))));
     if (stale) patch.mode = { kind: 'browse' };
     if (mode.kind === 'grave') {
       const count = graveyardOf(ctx.view, mode.seat).length;
@@ -928,13 +970,23 @@ export function startInteraction() {
     }
     reconcile(id !== undefined || !!error);
   });
+  // Watching: the cursor keeps to the card the spectator selected, wherever a player moves it.
+  useGameStore.subscribe((game, previous) => {
+    if (game.view === previous.view) return;
+    const { followCard, cursor } = get();
+    if (followCard === null) return;
+    if (game.seat >= 0 || !game.view) { set({ followCard: null }); return; }
+    const card = game.view.cards.find((c) => c.id === followCard);
+    if (!card) { set({ followCard: null }); return; }
+    if (card.x !== cursor.x || card.y !== cursor.y) set({ cursor: { x: card.x, y: card.y } });
+  });
   // Put the cursor on our leader when a game begins.
   let startedFor = '';
   useGameStore.subscribe((game) => {
     const key = game.view ? `${game.room?.id}:${game.seat}:${game.watch}` : '';
     if (key && key !== startedFor && game.view) {
       startedFor = key;
-      set({ mode: { kind: 'browse' }, cursor: leaderOf(game.view, game.seat >= 0 ? game.seat : game.watch) ?? { x: 0, y: 0 }, busy: false, handSeat: -1 });
+      set({ mode: { kind: 'browse' }, cursor: leaderOf(game.view, game.seat >= 0 ? game.seat : game.watch) ?? { x: 0, y: 0 }, busy: false, handSeat: -1, followCard: null });
     } else if (!key) {
       startedFor = '';
     }

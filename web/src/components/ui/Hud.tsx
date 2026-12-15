@@ -6,16 +6,27 @@ import { useReplaying } from "@/net/replay";
 import { useUIStore } from "@/stores/uiStore";
 import { useSessionStore } from "@/stores/sessionStore";
 import TestTools from "@/components/ui/TestTools";
-import { SEAT_COLORS } from "@/const";
+import MusicToggle, { type MusicToggleAudioProps } from "@/components/ui/MusicToggle";
+import { ROSE_EMBLEMS, SEAT_COLORS } from "@/const";
 import { canWatchFrom, inspectLeader, pointGraveyard, watchFrom } from "@/game/interaction";
 import { cardArt, catalogCard } from "@/game/catalog";
-import { GRADIENT_ENEMY, GRADIENT_MINE } from "./GameOverlays";
+import { OrnateGoldFrame, SwordDuelistFrame } from "./DotrKit";
+import {
+  iconDeckUrl,
+  iconGraveUrl,
+  iconMonstersUrl,
+  iconSpellsUrl,
+  iconStarsUrl,
+  labelLpUrl,
+  portraitFrameUrl,
+  turnEarLeftUrl,
+  turnEarRightUrl,
+} from "./dotrAssets";
 
 export function Countdown({ deadline }: { deadline: number; }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!deadline) return;
-    // Ticks as the shown second changes (just past each boundary), not four times a second.
     let timer: ReturnType<typeof setTimeout>;
     const tick = () => {
       const t = Date.now();
@@ -28,7 +39,7 @@ export function Countdown({ deadline }: { deadline: number; }) {
   }, [deadline]);
   if (!deadline) return null;
   const seconds = Math.max(0, Math.ceil((deadline - now) / 1000));
-  return <span className={`tabular-nums ${seconds <= 10 ? "text-red-400" : "text-white/70"}`}>{seconds}s</span>;
+  return <span className={`tabular-nums font-bold ${seconds <= 10 ? "text-red-400" : "text-amber-100/85"}`}>{seconds}s</span>;
 }
 
 const reducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -53,7 +64,6 @@ function useLifePoints(lp: number) {
     const set = (value: number) => { shownRef.current = value; setShown(value); };
     if (reducedMotion()) { set(lp); return; }
 
-    // Bigger swings take a little longer, but never drag.
     const duration = Math.min(900, 350 + Math.abs(lp - from) / 4);
     const start = performance.now();
     let frame = requestAnimationFrame(function step(now) {
@@ -68,220 +78,433 @@ function useLifePoints(lp: number) {
   return { shown, hits, done, counting: shown !== lp };
 }
 
-/**
- * The team on the left of the top bar, in green; the other is on the right, in
- * red. A player's own team. Watching (a spectator, a replay), always the first
- * seat's: switching whose side we watch from turns the board, never the bar.
- */
-const selectLeftTeam = (s: ReturnType<typeof useGameStore.getState>) =>
+/** Home team sits on the right (PLAYER, slate-teal), opponent team on the left (ENEMY, crimson), matching PS2 Duelists of the Roses. */
+const selectHomeTeam = (s: ReturnType<typeof useGameStore.getState>) =>
   s.view?.seats[s.seat >= 0 ? s.seat : 0]?.team;
 
 type SeatView = NonNullable<ReturnType<typeof useGameStore.getState>["view"]>["seats"][number];
 
-/** One duelist: deck leader, name, life points, stars, cards. The panel of whoever is playing glows and says so. */
-function SeatPanel({ s, align }: { s: SeatView; align: "left" | "right"; }) {
+/** Renders a 2-column spaced stat value ("? ?", "3 5", " 1", " 0") matching the PS2 DotR counter grid. */
+function StatValue({ value }: { value: number | "??"; }) {
+  const [c1, c2] = value === "??"
+    ? ["?", "?"]
+    : value >= 10
+      ? [String(Math.floor(value / 10) % 10), String(value % 10)]
+      : ["", String(Math.max(0, value))];
+
+  return (
+    <span className="inline-flex items-center font-sans text-[12px] font-extrabold leading-none text-white dotr-text-shadow sm:text-[16px] lg:text-[19px]">
+      <span className="inline-block w-2.5 text-center sm:w-3.5 lg:w-4">{c1}</span>
+      <span className="inline-block w-2.5 text-center sm:w-3.5 lg:w-4">{c2}</span>
+    </span>
+  );
+}
+
+/**
+ * A team's panels: stacked on phones, side by side from sm up (2v2), shrunk
+ * together (CSS zoom) to fit the width this side has, so they never run into
+ * the music control and turn counter in the middle.
+ */
+function SeatRow({ seats, side }: { seats: SeatView[]; side: "left" | "right"; }) {
+  const outer = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
+  const [zoom, setZoom] = useState(1);
+  useEffect(() => {
+    const fit = () => {
+      const o = outer.current, i = inner.current;
+      if (!o || !i) return;
+      // The row's visual width is its natural width times the zoom it has now.
+      const current = Number(i.style.zoom) || 1;
+      const natural = i.getBoundingClientRect().width / current;
+      if (!natural) return;
+      const next = Math.min(1, o.clientWidth / natural);
+      if (Math.abs(next - current) > 0.005) setZoom(next);
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    if (outer.current) ro.observe(outer.current);
+    return () => ro.disconnect();
+  }, [seats.length]);
+
+  return (
+    <div ref={outer} className={`flex w-full min-w-0 ${side === "right" ? "justify-end" : "justify-start"}`}>
+      <div ref={inner} className={`flex w-max shrink-0 flex-col gap-6 sm:flex-row sm:items-start sm:gap-12 ${side === "right" ? "items-end" : "items-start"}`} style={{ zoom }}>
+        {seats.map((s) => <SeatPanel key={s.index} s={s} side={side} />)}
+      </div>
+    </div>
+  );
+}
+
+/** One duelist's ornate sword-framed status box with player name under the leader portrait and graveyard in the stats grid. */
+function SeatPanel({ s, side }: { s: SeatView; side: "left" | "right"; }) {
   const view = useGameStore((st) => st.view)!;
   const room = useGameStore((st) => st.room)!;
   const seat = useGameStore((st) => st.seat);
   const perspective = useGameStore(selectPerspective);
-  const homeTeam = useGameStore(selectLeftTeam);
+  const homeTeam = useGameStore(selectHomeTeam);
   const info = room.seats[s.index];
   const active = view.turn === s.index && view.phase === "playing";
   const friendly = s.team === homeTeam;
   const mine = s.index === seat;
   const lpOverride = useStageStore((st) => st.lpOverrides?.[s.index]);
   const life = useLifePoints(lpOverride ?? s.lp);
-  const onField = view.cards.reduce((n, c) => n + (c.owner === s.index ? 1 : 0), 0);
   const leader = s.leaderNum >= 0 ? catalogCard(s.leaderNum) : undefined;
-  const right = align === "right";
-  // Watching: tap a duelist's panel to watch from their side (see watchFrom).
-  // Its own buttons (deck leader, graveyard) keep their taps.
-  useGameStore((st) => st.watch); // re-render when the side we watch from changes
+
+  useGameStore((st) => st.watch);
   const switchable = canWatchFrom(s.index);
   const name = info?.name || `Seat ${s.index + 1}`;
+  const offlineHuman = info?.kind === "human" && !info.connected;
+
+  // Count field monsters vs spells/traps; if an opponent has unscouted face-down cards, exact split is unknown ("??").
+  let monsters = 0;
+  let spells = 0;
+  let unknownHidden = 0;
+  for (const c of view.cards) {
+    if (c.owner !== s.index) continue;
+    if (c.hidden && !c.class) {
+      unknownHidden++;
+    } else {
+      const kind = c.class ?? catalogCard(c.num)?.kind;
+      if (kind === "monster") monsters++;
+      else spells++;
+    }
+  }
+  const hideEnemyCounters = !friendly && !view.reveal && seat >= 0;
+  const starsShown: number | "??" = hideEnemyCounters ? "??" : s.stars;
+  const monstersShown: number | "??" = unknownHidden > 0 ? "??" : monsters;
+  const spellsShown: number | "??" = unknownHidden > 0 ? "??" : spells;
+
+  const variant = friendly ? "player" : "enemy";
+  const bevelClass = friendly ? "dotr-bevel-teal" : "dotr-bevel-crimson";
+  const portraitOnLeft = side === "right";
+  const lpDigits = String(Math.max(0, life.shown)).padStart(4, " ");
+  const fullNameLabel = `${name}${mine ? " (you)" : ""}${seat < 0 && s.index === perspective ? " (watching)" : ""}${offlineHuman ? " · offline" : ""}`;
 
   return (
-    <div
+    <SwordDuelistFrame
+      variant={variant}
+      active={active}
+      alive={s.alive}
       onClick={switchable ? (e) => { if (!(e.target as HTMLElement).closest("button")) watchFrom(s.index); } : undefined}
       role={switchable ? "button" : undefined}
       tabIndex={switchable ? 0 : undefined}
       onKeyDown={switchable ? (e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); watchFrom(s.index); } } : undefined}
       title={switchable ? `Watch from ${name}'s side` : undefined}
-      aria-label={switchable ? `Watch from ${name}'s side` : undefined}
-      className={`flex min-w-0 items-center gap-1.5 border max-sm:flex-1 px-1.5 py-1 sm:w-44 lg:w-60 ${switchable ? "cursor-pointer hover:brightness-125 active:brightness-150" : ""} ${right ? "flex-row-reverse text-right" : ""} ${friendly ? GRADIENT_MINE : GRADIENT_ENEMY} ${!s.alive ? "border-white/10 opacity-40" : active ? "border-yellow-400 shadow-[0_0_12px_rgba(250,204,21,0.35)]" : "border-yellow-600/80"}`}
+      ariaLabel={switchable ? `Watch from ${name}'s side` : undefined}
+      className={`w-[12.25rem] sm:w-[19rem] lg:w-[23.75rem] xl:w-[25.75rem] ${switchable ? "cursor-pointer hover:brightness-110" : ""}`}
     >
-      {/* The deck leader: its rank, then its portrait (tap it for the full card). */}
-      {leader && (
-        <div className="flex shrink-0 flex-col items-center leading-none">
-          <span
-            className="mb-0.5 text-[9px] font-bold text-yellow-200"
-            title="Deck leader rank: destroy enemy monsters to rank up. Higher ranks make a Destiny Draw likelier once you are down to half your life points."
-          >
-            R{s.rank ?? 1}
-          </span>
-          <button
-            onClick={() => inspectLeader(s.index)}
-            className={`size-8 overflow-hidden border-2 bg-black sm:size-9 lg:size-10 ${friendly ? "border-sky-400/70" : "border-rose-400/70"}`}
-            title={`Deck leader: ${leader.name}`}
-            aria-label={`Deck leader: ${leader.name}`}
-          >
-            <img src={cardArt(s.leaderNum).art} alt="" draggable={false} className="size-full object-cover" />
-          </button>
-        </div>
-      )}
-      <div className="min-w-0 flex-1 leading-tight">
-        <div className={`flex items-center gap-1 ${right ? "flex-row-reverse" : ""}`}>
-          {/* The colour of this duelist's badges on the board. */}
-          <span className="inline-block size-2.5 shrink-0 border border-black/40" style={{ backgroundColor: SEAT_COLORS[s.index] }} aria-hidden />
-          <span className={`min-w-0 truncate font-bold ${friendly ? "text-sky-300" : "text-rose-300"}`}>
-            {info?.name || `Seat ${s.index + 1}`}{mine && " (you)"}{seat < 0 && s.index === perspective && " (watching)"}
-          </span>
-          {info?.kind === "human" && !info.connected && <span className="shrink-0 text-red-400">offline</span>}
-          {active && (
-            <span className={`shrink-0 px-1 text-[9px] font-bold ${right ? "mr-auto" : "ml-auto"} ${mine ? "bg-green-500 text-black" : "bg-yellow-400 text-black"}`}>
-              TURN
+      <div className={`flex w-full items-stretch gap-1.5 sm:gap-2.5 lg:gap-3.5 ${portraitOnLeft ? "flex-row-reverse" : "flex-row"}`}>
+        {/* Stats block: Beveled LP plaque on top, 3x2 counter grid below (Stars, Deck, Graveyard / Monsters, Spells) */}
+        <div className="flex min-w-0 flex-1 flex-col justify-between">
+          <div className={`relative flex items-center justify-between px-1.5 py-0.5 sm:px-2.5 sm:py-1 lg:px-3.5 lg:py-1 ${bevelClass}`}>
+            <img
+              src={labelLpUrl}
+              alt="LP"
+              draggable={false}
+              className="h-3.5 w-auto shrink-0 select-none drop-shadow-[1px_1px_0_#000] sm:h-[18px] lg:h-[21px]"
+            />
+            <span
+              className={`relative flex items-center font-sans text-[15px] font-extrabold leading-none tabular-nums dotr-text-shadow sm:text-[22px] lg:text-[26px] ${
+                life.counting && life.shown > s.lp ? "text-red-400" : "text-white"
+              }`}
+            >
+              {lpDigits.split("").map((ch, idx) => (
+                <span key={idx} className="inline-block w-3 text-center sm:w-[1.15rem] lg:w-[1.35rem]">
+                  {ch === " " ? "" : ch}
+                </span>
+              ))}
+              {life.hits.map((h) => (
+                <span
+                  key={h.id}
+                  onAnimationEnd={() => life.done(h.id)}
+                  className="lp-hit pointer-events-none absolute right-0 top-full z-40 font-black text-red-500 [text-shadow:0_0_6px_rgba(0,0,0,0.95),0_1px_0_#000] text-base sm:text-lg"
+                >
+                  -{h.amount}
+                </span>
+              ))}
             </span>
-          )}
+          </div>
+
+          {/* 3x2 Stats Grid: Row 1 = Stars, Deck, Graveyard; Row 2 = Monsters, Spells/Traps */}
+          <div className="grid grid-cols-3 gap-x-1 gap-y-0.5 px-0.5 pt-0.5 sm:gap-x-2.5 sm:pt-1 lg:gap-x-4 lg:gap-y-1">
+            <div
+              className="flex items-center gap-0.5 sm:gap-1.5 lg:gap-2"
+              title={`Summoning stars: ${s.stars} / ${view.maxStars}`}
+            >
+              <img src={iconStarsUrl} alt="Stars" draggable={false} className="size-3.5 shrink-0 sm:size-[19px] lg:size-[22px]" />
+              <StatValue value={starsShown} />
+            </div>
+            <div
+              className="flex items-center gap-0.5 sm:gap-1.5 lg:gap-2"
+              title={`Cards remaining in deck: ${s.deckCount}`}
+            >
+              <img src={iconDeckUrl} alt="Deck" draggable={false} className="size-3.5 shrink-0 sm:size-[19px] lg:size-[22px]" />
+              <StatValue value={s.deckCount} />
+            </div>
+            <button
+              type="button"
+              onClick={() => pointGraveyard(s.index)}
+              className="flex cursor-pointer items-center gap-0.5 hover:brightness-125 sm:gap-1.5 lg:gap-2"
+              title={`Graveyard: ${s.graveyard.length} card(s) · Tap to inspect ${name}'s graveyard`}
+              aria-label={`Open ${name}'s graveyard (${s.graveyard.length})`}
+            >
+              <img src={iconGraveUrl} alt="Graveyard" draggable={false} className="size-3.5 shrink-0 sm:size-[19px] lg:size-[22px]" />
+              <StatValue value={s.graveyard.length} />
+            </button>
+
+            <div
+              className="flex items-center gap-0.5 sm:gap-1.5 lg:gap-2"
+              title={`Monsters on field: ${monstersShown === "??" ? "unknown (face-down)" : monsters}`}
+            >
+              <img src={iconMonstersUrl} alt="Monsters" draggable={false} className="size-3.5 shrink-0 sm:size-[19px] lg:size-[22px]" />
+              <StatValue value={monstersShown} />
+            </div>
+            <div
+              className="flex items-center gap-0.5 sm:gap-1.5 lg:gap-2"
+              title={`Spells & traps on field: ${spellsShown === "??" ? "unknown (face-down)" : spells}`}
+            >
+              <img src={iconSpellsUrl} alt="Spells/Traps" draggable={false} className="size-3.5 shrink-0 sm:size-[19px] lg:size-[22px]" />
+              <StatValue value={spellsShown} />
+            </div>
+          </div>
         </div>
-        <div className={`flex items-baseline justify-between gap-2 ${right ? "flex-row-reverse" : ""}`}>
-          <span className="relative text-sm font-bold tabular-nums">
-            <span className={`transition-colors ${life.counting && life.shown > s.lp ? "text-red-400" : ""}`}>{life.shown}</span>{" "}
-            <span className="text-[10px] font-normal text-white/60">LP</span>
-            {life.hits.map((h) => (
-              <span
-                key={h.id}
-                onAnimationEnd={() => life.done(h.id)}
-                className={`lp-hit pointer-events-none absolute bottom-full z-10 font-black text-red-500 [text-shadow:0_0_6px_rgba(0,0,0,0.9),0_1px_0_#000] text-base sm:text-lg ${right ? "right-0" : "left-0"}`}
-              >
-                -{h.amount}
+
+        {/* Deck Leader Portrait + Gold-Framed Player Name Plaque directly underneath */}
+        <div
+          className={`flex w-[48px] shrink-0 flex-col items-stretch justify-between transition-[filter] duration-200 sm:w-[62px] lg:w-[72px] ${
+            active ? "brightness-105" : "brightness-[0.6]"
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => leader && inspectLeader(s.index)}
+            className="relative aspect-square w-full overflow-hidden bg-black/90 hover:brightness-115"
+            title={
+              leader
+                ? `Deck leader: ${leader.name} (Rank ${s.rank ?? 1}) · ${fullNameLabel}`
+                : fullNameLabel
+            }
+            aria-label={leader ? `Deck leader: ${leader.name}` : `${name}'s emblem`}
+          >
+            <img
+              src={leader ? cardArt(s.leaderNum).art : ROSE_EMBLEMS[s.team % ROSE_EMBLEMS.length]}
+              alt=""
+              draggable={false}
+              className="size-full object-cover"
+            />
+            <img
+              src={portraitFrameUrl}
+              alt=""
+              aria-hidden
+              draggable={false}
+              className="pointer-events-none absolute inset-0 size-full select-none"
+            />
+            {(s.rank ?? 1) > 1 && (
+              <span className="pointer-events-none absolute bottom-0.5 right-0.5 bg-black/85 px-1 text-[8px] font-bold leading-tight text-amber-300 ring-1 ring-amber-500/60">
+                R{s.rank}
               </span>
-            ))}
-          </span>
-          <span className="text-yellow-300" title="Summoning stars">★{s.stars}/{view.maxStars}</span>
-        </div>
-        <div className={`flex items-center gap-1 text-[10px] text-white/60 ${right ? "justify-end" : ""}`}>
-          <span className="truncate">field {onField} ·</span>
-          {/* Graveyards are public: tap to look through this one. */}
-          <button className="shrink-0 underline decoration-dotted underline-offset-2 hover:text-yellow-300 pointer-coarse:-my-1 pointer-coarse:py-1" onClick={() => pointGraveyard(s.index)}>
-            grave {s.graveyard.length}
+            )}
           </button>
+
+          {/* Gold-beveled Player Nameplate directly under the Deck Leader portrait */}
+          <div
+            title={fullNameLabel}
+            className={`flex h-[15px] w-full items-center justify-center gap-1 overflow-hidden border border-[#d4af52] px-1 shadow-[inset_0_1px_0_rgba(255,235,170,0.4),0_1px_2px_rgba(0,0,0,0.85)] sm:h-[18px] lg:h-[20px] ${
+              friendly
+                ? "bg-[linear-gradient(180deg,#12495a,#07232c)]"
+                : "bg-[linear-gradient(180deg,#5e120c,#310604)]"
+            }`}
+          >
+            <span
+              className="inline-block size-1.5 shrink-0 rounded-full ring-1 ring-black/80"
+              style={{ backgroundColor: offlineHuman ? "#f87171" : SEAT_COLORS[s.index] }}
+              aria-hidden
+            />
+            <span className="truncate font-serif text-[9px] font-bold tracking-tight text-amber-50 dotr-text-shadow sm:text-[10px] lg:text-[11px]">
+              {name}
+            </span>
+          </div>
         </div>
       </div>
-    </div>
+    </SwordDuelistFrame>
   );
 }
 
 /**
- * The top of the screen during a duel: the duelists on either side, and the
- * turn count, clock and connection between them.
+ * Top of the screen during a duel:
+ * - Left: Enemy sword-framed panel(s) with Ruby Cross Eye Crest
+ * - Center: Ornate gold filigree [ 9 9 ] remaining-turns counter
+ * - Right: Player sword-framed panel(s) with Teal Medallion Eye Crest
  */
-export default function Hud() {
+export default function Hud({ audio }: { audio?: MusicToggleAudioProps; } = {}) {
   const view = useGameStore((s) => s.view);
   const room = useGameStore((s) => s.room);
   const seat = useGameStore((s) => s.seat);
   const deadline = useGameStore((s) => s.deadline);
   const latency = useGameStore((s) => s.latency);
   const status = useGameStore((s) => s.status);
-  const myTeam = useGameStore(selectLeftTeam);
+  const homeTeam = useGameStore(selectHomeTeam);
   const user = useSessionStore((s) => s.user);
-  // A replay is only watched: no pausing, ending or reconnecting (there is no room behind it).
   const replaying = useReplaying();
   const canPause = useGameStore((s) => selectCanPause(s, user)) && !replaying;
   if (!view || !room) return null;
-  // A duel nobody plays can be ended by whoever set it up, or an administrator (see Room.endBotsDuel).
-  const canEnd = !replaying && seat < 0 && room.seats.every((s) => s.kind === "bot") && !!user && (room.hostId === user.id || !!user.admin);
 
-  // Our team on the left of the clock, theirs on the right (2v2 stacks two per side).
-  // Spectators see the team of the seat they watch through on the left. With more
-  // than two teams (a free-for-all), half the seats go on each side.
+  const canEnd =
+    !replaying &&
+    seat < 0 &&
+    room.seats.every((s) => s.kind === "bot") &&
+    !!user &&
+    (room.hostId === user.id || !!user.admin);
+
+  // Authentic DotR placement: ENEMY on the top-left, PLAYER (home team) on the top-right.
   const teams = new Set(view.seats.map((s) => s.team));
   const half = Math.ceil(view.seats.length / 2);
-  const [left, right] = teams.size === 2 && myTeam !== undefined
-    ? [view.seats.filter((s) => s.team === myTeam), view.seats.filter((s) => s.team !== myTeam)]
-    : [view.seats.slice(0, half), view.seats.slice(half)];
+  const [enemySide, playerSide] =
+    teams.size === 2 && homeTeam !== undefined
+      ? [view.seats.filter((s) => s.team !== homeTeam), view.seats.filter((s) => s.team === homeTeam)]
+      : [view.seats.slice(half), view.seats.slice(0, half)];
+
   const offline = !replaying && (status === "closed" || status === "reconnecting");
-  // On phones and tablets the settings gear sits in the row under your own side (the one you
-  // watch from, when spectating). Desktops have room for it in the screen's top-right corner (App).
-  // Watching, the gear stays on the left with the green side, whoever we watch from.
-  const own = seat >= 0 ? seat : left[0]?.index;
-  const ownLeft = left.some((s) => s.index === own);
-  const ownRight = right.some((s) => s.index === own);
-  const gear = (
-    <button
-      onClick={() => useUIStore.getState().setShowControlPanel(true)}
-      className="pointer-events-auto flex h-9 w-9 shrink-0 items-center justify-center border border-white/20 bg-black/80 text-sm hover:border-yellow-500 lg:hidden"
-      title="Settings"
-      aria-label="Settings"
-    >
-      ⚙️
-    </button>
+  const round = view.round ?? view.turnCount;
+  const turnsShown =
+    view.maxRounds && view.maxRounds > 0
+      ? Math.max(0, view.maxRounds - round)
+      : round;
+  const turnChars = String(Math.min(99, Math.max(0, turnsShown))).padStart(2, "0").split("");
+
+  const pausable = canPause && view.phase === "playing";
+  const paused = pausable && room.paused;
+
+  const turnCounterBody = (
+    <div className="relative flex items-center justify-center">
+      <img
+        src={turnEarLeftUrl}
+        alt=""
+        aria-hidden
+        draggable={false}
+        className="pointer-events-none -mr-1 h-7 w-auto select-none drop-shadow-[0_2px_3px_#000] sm:h-9 lg:h-10"
+      />
+      <div className="relative flex h-11 min-w-[3.4rem] flex-col items-center justify-center bg-black px-2.5 shadow-[0_4px_12px_rgba(0,0,0,0.85)] sm:h-14 sm:min-w-[4.7rem] sm:px-3.5 lg:h-16 lg:min-w-[5.25rem]">
+        <OrnateGoldFrame borderPx={9} />
+        <span className="relative z-10 flex items-center gap-1.5 text-xl font-extrabold leading-none dotr-gold-digits sm:gap-2.5 sm:text-[30px] lg:text-[34px]">
+          <span>{turnChars[0]}</span>
+          <span>{turnChars[1]}</span>
+        </span>
+        {/* Seconds left in the current turn, small under the digits */}
+        <span className="relative z-10 mt-0.5 h-[9px] font-mono text-[9px] leading-none sm:h-[11px] sm:text-[11px]">
+          {deadline > 0 && <Countdown deadline={deadline} />}
+        </span>
+        {paused && (
+          <span
+            className="absolute inset-0 z-30 flex items-center justify-center bg-black/80 text-lg font-black text-amber-300 sm:text-2xl"
+            aria-hidden
+          >
+            ❚❚
+          </span>
+        )}
+      </div>
+      <img
+        src={turnEarRightUrl}
+        alt=""
+        aria-hidden
+        draggable={false}
+        className="pointer-events-none -ml-1 h-7 w-auto select-none drop-shadow-[0_2px_3px_#000] sm:h-9 lg:h-10"
+      />
+    </div>
   );
 
-  return (
-    <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex flex-col gap-1 py-1.5 pl-[max(0.375rem,env(safe-area-inset-left))] pr-[max(0.375rem,env(safe-area-inset-right))] pt-(--hud-top) font-mono text-xs text-white sm:px-2">
-      {/* The duel at a glance: our side, the clock card, their side, all one height. */}
-      <div className="flex items-stretch justify-center gap-1.5 sm:gap-2">
-        <div className="pointer-events-auto flex min-w-0 flex-1 flex-col gap-1 sm:flex-none sm:flex-row">
-          {left.map((s) => <SeatPanel key={s.index} s={s} align="left" />)}
-        </div>
-        <div className="pointer-events-auto flex shrink-0">
-          {/* The clock card. In a duel against computer players it is the pause button too: tap to pause, tap again to play. */}
-          {(() => {
-            const pausable = canPause && view.phase === "playing";
-            const paused = pausable && room.paused;
-            const body = (
-              <>
-                <span className="text-[10px] uppercase text-white/50">{view.phase === "finished" ? "over" : "round"}</span>
-                <span className="text-sm font-bold tabular-nums">{view.round ?? view.turnCount}</span>
-                <Countdown deadline={deadline} />
-                <span className="text-[10px] text-white/40 max-sm:hidden" title="Round trip to the game server">
-                  {status === "open" ? (latency === null ? "…" : `${latency}ms`) : status}
-                </span>
-                {paused && (
-                  <span className="absolute inset-0 flex items-center justify-center bg-black/75 text-2xl font-black text-yellow-300" aria-hidden>
-                    ❚❚
-                  </span>
-                )}
-              </>
-            );
-            const card = `relative flex min-w-12 flex-col items-center justify-center gap-0.5  border bg-black/70 px-2 py-1 text-center leading-tight ${paused ? "border-yellow-400" : "border-white/15"}`;
-            return pausable ? (
-              <button
-                className={`${card} cursor-pointer hover:border-yellow-400 active:scale-95`}
-                title={paused ? "Resume the duel" : "Pause the duel"}
-                aria-label={paused ? "Resume the duel" : "Pause the duel"}
-                aria-pressed={paused}
-                onClick={() => session.pause(!paused)}
-              >
-                {body}
-              </button>
-            ) : (
-              <div className={card}>{body}</div>
-            );
-          })()}
-        </div>
-        <div className="pointer-events-auto flex min-w-0 flex-1 flex-col gap-1 sm:flex-none sm:flex-row">
-          {right.map((s) => <SeatPanel key={s.index} s={s} align="right" />)}
-        </div>
-      </div>
+  const turnTitle =
+    view.maxRounds && view.maxRounds > 0
+      ? `Turns remaining: ${turnsShown} (Round ${round} of ${view.maxRounds})`
+      : `Round ${round}`;
 
-      {/* Underneath: settings on your side, surrender (and the like) in the middle, the test tools on the right. */}
-      <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-1.5 sm:gap-2">
-        <div className="flex justify-start">{ownLeft && gear}</div>
-        <div className="pointer-events-auto flex flex-col items-center gap-1 whitespace-nowrap">
-          {offline && (
-            <button className="bg-yellow-600 px-2 py-0.5 font-bold text-black hover:bg-yellow-500 pointer-coarse:py-1.5" onClick={() => session.reconnect()}>Reconnect</button>
-          )}
-          {canEnd && view.phase === "playing" && (
-            <button className="border border-white/15 bg-black/70 px-2 py-0.5 text-[10px] text-white/60 hover:text-red-400 pointer-coarse:py-1" title="Stop this duel between computer players and close the room" onClick={() => { if (confirm("End this duel for everyone watching?")) session.endBotsDuel(); }}>■ end duel</button>
-          )}
-          {seat >= 0 && view.seats[seat]?.alive && view.phase === "playing" && (
-            <button className="border border-white/15 bg-black/70 px-2 py-0.5 text-[10px] text-white/60 hover:border-red-400 hover:text-red-400 pointer-coarse:py-1" title={`Surrender (room ${room.id})`} onClick={() => { if (confirm("Surrender this duel?")) session.send({ type: "concede" }); }}>⚑ surrender</button>
-          )}
+  return (
+    /* Top padding keeps the music crown clear of the notch while mt on the side sword panels gives full headroom for the sword hilts */
+    <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex flex-col gap-1 pl-[max(1.4rem,env(safe-area-inset-left))] pr-[max(1.4rem,env(safe-area-inset-right))] pt-[calc(var(--hud-top)+0.25rem)] font-mono text-xs text-white sm:px-10 lg:px-16">
+      {/* Latency, pinned to the screen's top-left corner */}
+      <span
+        className="pointer-events-auto absolute left-[max(0.25rem,env(safe-area-inset-left))] top-[calc(var(--hud-top)+0.125rem)] z-40 text-[10px] tabular-nums leading-none text-green-300"
+        title="Round trip to the game server"
+      >
+        {status === "open" ? (latency === null ? "…" : `${latency}ms`) : status}
+      </span>
+      <div className="mx-auto flex w-full max-w-[90rem] items-start justify-between gap-3 sm:gap-8 lg:gap-12">
+        {/* Top-Left: ENEMY (offset down so sword hilts clear the top edge) */}
+        <div className={`pointer-events-auto mt-6 flex min-w-0 flex-col gap-6 sm:mt-8 lg:mt-10 flex-1 items-start`}>
+          <SeatRow seats={enemySide} side="left" />
         </div>
-        <div className="pointer-events-auto flex items-start justify-end gap-1.5">
-          <TestTools inHud />
-          {ownRight && gear}
+
+        {/* Top-Center: Ornate DotR Music Selector directly above the [ 9 9 ] Turn Counter */}
+        <div className="pointer-events-auto flex shrink-0 flex-col items-center gap-1.5 pt-1">
+          {audio && <MusicToggle {...audio} style="dotr" />}
+          {pausable ? (
+            <button
+              type="button"
+              onClick={() => session.pause(!paused)}
+              title={paused ? `Resume duel · ${turnTitle}` : `Pause duel · ${turnTitle}`}
+              aria-label={paused ? "Resume the duel" : "Pause the duel"}
+              aria-pressed={paused}
+              className="cursor-pointer transition-transform hover:brightness-110 active:scale-95"
+            >
+              {turnCounterBody}
+            </button>
+          ) : (
+            <div title={turnTitle}>{turnCounterBody}</div>
+          )}
+
+          {/* Subtle timer & connection / surrender strip below the [99] crest */}
+          <div className="flex flex-wrap items-center justify-center gap-1.5 text-[10px]">
+            {offline && (
+              <button
+                type="button"
+                className="bg-amber-500 px-2 py-0.5 font-bold text-black hover:bg-amber-400"
+                onClick={() => session.reconnect()}
+              >
+                Reconnect
+              </button>
+            )}
+            {canEnd && view.phase === "playing" && (
+              <button
+                type="button"
+                className="border border-amber-600/40 bg-black/75 px-1.5 py-0.5 text-white/70 hover:text-red-400"
+                title="Stop this duel between computer players and close the room"
+                onClick={() => {
+                  if (confirm("End this duel for everyone watching?")) session.endBotsDuel();
+                }}
+              >
+                ■ end
+              </button>
+            )}
+            {seat >= 0 && view.seats[seat]?.alive && view.phase === "playing" && (
+              <button
+                type="button"
+                className="border border-amber-600/40 bg-black/75 px-1.5 py-0.5 text-white/70 hover:border-red-400 hover:text-red-400"
+                title={`Surrender (room ${room.id})`}
+                onClick={() => {
+                  if (confirm("Surrender this duel?")) session.send({ type: "concede" });
+                }}
+              >
+                ⚑ surrender
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Top-Right: PLAYER (offset down so sword hilts clear the top edge) */}
+        <div className={`pointer-events-auto mt-6 flex min-w-0 flex-col items-end gap-5 sm:mt-8 lg:mt-10 flex-1`}>
+          <SeatRow seats={playerSide} side="right" />
+          <div className="mt-2 flex items-center gap-1.5">
+            <TestTools inHud />
+            <button
+              type="button"
+              onClick={() => useUIStore.getState().setShowControlPanel(true)}
+              className="flex h-7 w-7 shrink-0 items-center justify-center border border-amber-500/40 bg-black/80 text-xs hover:border-amber-400 lg:hidden"
+              title="Settings"
+              aria-label="Settings"
+            >
+              ⚙️
+            </button>
+          </div>
         </div>
       </div>
     </div>

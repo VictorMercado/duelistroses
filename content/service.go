@@ -41,6 +41,7 @@ type Service struct {
 type snapshot struct {
 	catalog  *Catalog
 	starters []Deck
+	bots     []Deck
 }
 
 // New opens the catalog and the deck and map store in database, seeding the
@@ -81,8 +82,75 @@ func (s *Service) StarterDecks() []Deck {
 	return decks
 }
 
-// Deck finds a deck the user may play: a starter, a public deck or their own.
+// BotDecks returns the overpowered bot-exclusive decks computer players draw
+// from. Falls back to StarterDecks only if no bot deck fits a tiny test catalog.
+func (s *Service) BotDecks() []Deck {
+	bots := s.current.Load().bots
+	if len(bots) == 0 {
+		return s.StarterDecks()
+	}
+	decks := slices.Clone(bots)
+	for i := range decks {
+		decks[i].Cards = slices.Clone(decks[i].Cards)
+		decks[i].Fusions = slices.Clone(decks[i].Fusions)
+	}
+	return decks
+}
+
+// BotDeckSummaries lists metadata for the bot-only decks (omitting card lists).
+func (s *Service) BotDeckSummaries() []BotDeckSummary {
+	bots := s.current.Load().bots
+	out := make([]BotDeckSummary, len(bots))
+	for i, d := range bots {
+		out[i] = BotDeckSummary{
+			ID:          d.ID,
+			Name:        d.Name,
+			LeaderNum:   d.LeaderNum,
+			DeckCost:    d.DeckCost,
+			Description: d.Description,
+			BotOnly:     true,
+		}
+	}
+	return out
+}
+
+func (s *Service) isBotDeck(id string) bool {
+	if id == "" {
+		return false
+	}
+	for _, d := range s.current.Load().bots {
+		if d.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// BotDeck picks the bot-exclusive deck requested for a computer player, or one
+// at random when id is empty.
+func (s *Service) BotDeck(id string) (*Deck, error) {
+	decks := s.BotDecks()
+	if len(decks) == 0 {
+		return nil, errors.New("there are no bot decks")
+	}
+	if id == "" {
+		return &decks[rand.IntN(len(decks))], nil
+	}
+	for i := range decks {
+		if decks[i].ID == id {
+			d := decks[i]
+			return &d, nil
+		}
+	}
+	return nil, errors.New("that deck is not available for bots")
+}
+
+// Deck finds a deck a human user may play: a starter, a public deck or their own.
+// Bot-exclusive decks are never returned here.
 func (s *Service) Deck(id, userID string) (*Deck, error) {
+	if s.isBotDeck(id) {
+		return nil, ErrNotFound
+	}
 	for _, d := range s.current.Load().starters {
 		if d.ID == id {
 			d.Cards = slices.Clone(d.Cards)
@@ -91,7 +159,7 @@ func (s *Service) Deck(id, userID string) (*Deck, error) {
 		}
 	}
 	d, ok := s.store.deck(id)
-	if !ok || (!d.IsPublic && d.OwnerID != userID) {
+	if !ok || d.BotOnly || (!d.IsPublic && d.OwnerID != userID) {
 		return nil, ErrNotFound
 	}
 	// A card made a fusion monster since the deck was saved moves to its fusion deck.
@@ -100,10 +168,13 @@ func (s *Service) Deck(id, userID string) (*Deck, error) {
 	return &d, nil
 }
 
-// PlayableDeck finds the deck a player asked for (a starter, a public deck or
-// their own), checked against the catalog as it is now, or a random starter
-// deck when they asked for none.
+// PlayableDeck finds the deck a human player asked for (a starter, a public
+// deck or their own), checked against the catalog as it is now, or a random
+// starter deck when they asked for none. Bot-only decks are rejected.
 func (s *Service) PlayableDeck(id, userID string) (*Deck, error) {
+	if s.isBotDeck(id) {
+		return nil, errors.New("that deck is only for bots")
+	}
 	if id == "" {
 		decks := s.StarterDecks()
 		if len(decks) == 0 {
@@ -202,6 +273,9 @@ func (s *Service) Register(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET /api/decks/starter", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.StarterDecks())
+	})
+	mux.HandleFunc("GET /api/decks/bot", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, s.BotDeckSummaries())
 	})
 	// ?owner=<id> lists someone else's decks, for administrators only;
 	// ?made=1 lists the decks the caller built for other people.

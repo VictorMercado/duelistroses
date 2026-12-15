@@ -340,9 +340,16 @@ func (g *Game) resolve(c *Card) {
 		for _, m := range g.monsters(func(m *Card) bool { return !spared(m) }) {
 			atk, def := m.Def.Atk+m.AtkMod, m.Def.Def+m.DefMod
 			m.AtkMod, m.DefMod = def-m.Def.Atk, atk-m.Def.Def
+			g.emit(Event{Type: "swapStats", Seat: m.Owner, CardID: m.ID, Num: publicNum(m), X: m.Pos.X, Y: m.Pos.Y})
 		}
 	case "cleanse":
 		for _, m := range g.boardCards() {
+			// Tell the client which cards lost a binding or a power change, for the cleansing animation.
+			if m.Spellbound != 0 {
+				g.emit(Event{Type: "cleansed", Seat: m.Owner, CardID: m.ID, Num: publicNum(m), X: m.Pos.X, Y: m.Pos.Y, Text: "bind"})
+			} else if m.AtkMod != 0 || m.DefMod != 0 {
+				g.emit(Event{Type: "cleansed", Seat: m.Owner, CardID: m.ID, Num: publicNum(m), X: m.Pos.X, Y: m.Pos.Y, Text: "mods"})
+			}
 			m.AtkMod, m.DefMod, m.Spellbound = 0, 0, 0
 		}
 	case "halveLP":
@@ -383,6 +390,8 @@ func (g *Game) resolve(c *Card) {
 
 	case "drainStars":
 		for _, s := range g.enemies(owner.Index) {
+			// Each enemy's stars stream from its leader to the caster's (see MagicDrain).
+			g.emit(Event{Type: "drain", Seat: s.Index, Target: owner.Index, Amount: s.Stars, X: s.Leader.X, Y: s.Leader.Y})
 			owner.Stars += s.Stars
 			s.Stars = 0
 		}
@@ -404,6 +413,8 @@ func (g *Game) resolve(c *Card) {
 		}
 	case "recall":
 		for _, m := range g.monsters(own) {
+			// Back to its home deck, not a graveyard (see MonsterRecovery); Seat is that deck's.
+			g.emit(Event{Type: "destroyed", Seat: m.Home, CardID: m.ID, Num: publicNum(m), X: m.Pos.X, Y: m.Pos.Y, Text: "returned"})
 			g.dropAbsorbed(m, noOne)
 			delete(g.Board, m.Pos)
 			delete(g.Cards, m.ID)
@@ -730,19 +741,39 @@ func (g *Game) damageAfterAbilities(seat, amount int) int {
 // battleBonus is what a monster adds to its ATK and DEF for one battle
 // against foe. Kinetic Soldier: +2000 against warriors, attacking or defending.
 func (g *Game) battleBonus(c, foe *Card) int {
+	b, _ := g.battleBonusInfo(c, foe)
+	return b
+}
+
+// battleBonusInfo returns the total battleBonus and the matched type/attribute
+// label (e.g. "warrior" or "dark") for UI display.
+func (g *Game) battleBonusInfo(c, foe *Card) (int, string) {
 	if c.FaceDown {
-		return 0
+		return 0, ""
 	}
 	bonus := 0
+	label := ""
 	for _, e := range c.abilities() {
 		switch e.Op {
 		case "battleBonus":
 			if matches(e, foe.Def) {
 				bonus += e.Amount
+				if label == "" {
+					switch {
+					case len(e.Types) > 0 && foe.Def.Type != "":
+						label = foe.Def.Type
+					case len(e.Attrs) > 0 && foe.Def.Attribute != "":
+						label = foe.Def.Attribute
+					case e.Name != "":
+						label = e.Name
+					default:
+						label = foe.Def.Type
+					}
+				}
 			}
 		}
 	}
-	return bonus
+	return bonus, label
 }
 
 // breaksLabyrinth says whether a monster may enter labyrinth squares: Cannon
@@ -767,6 +798,7 @@ func (g *Game) clearLabyrinth(c *Card) {
 		return
 	}
 	g.Tiles[c.Pos] = TerrainNormal
+	g.announceOp(c, "breakLabyrinth", 0)
 	g.emit(Event{Type: "terrain", Seat: c.Owner, CardID: c.ID, X: c.Pos.X, Y: c.Pos.Y, Text: TerrainNormal})
 }
 
@@ -948,11 +980,6 @@ func (g *Game) springAttackTraps(att *Card, defender int) bool {
 		}
 	}
 	return false
-}
-
-// isAttackTrap reports whether c is a trap that answers attacks.
-func isAttackTrap(c *Card) bool {
-	return c.Def.Kind == KindTrap && c.Def.Effect != nil && c.Def.Effect.Trigger == "attack"
 }
 
 // springPositionTraps answers an enemy monster going into defense next to

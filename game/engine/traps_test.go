@@ -76,6 +76,24 @@ func TestPermanentMirrorWall(t *testing.T) {
 }
 
 // Attack traps go off in the order they were set until one stops the attack.
+// Attacking any spell or trap is an attack: Mirror Force set elsewhere goes
+// off, and the attacked card survives.
+func TestAttackOnSpellSpringsMirrorForce(t *testing.T) {
+	for _, target := range []int{20, 32} { // a spell, then a trap
+		g := duel(t)
+		force := put(g, 35, 1, 3, 3, true)
+		guarded := put(g, target, 1, 0, 2, true)
+		att := put(g, 3, 0, 0, 1, false)
+		must(t, g, 0, Action{Type: ActMove, CardID: att.ID, X: 0, Y: 2})
+		if att.OnBoard || force.OnBoard {
+			t.Fatalf("card %d: Mirror Force should destroy the attacker and be used up", target)
+		}
+		if target == 20 && !guarded.OnBoard {
+			t.Fatal("the attacked spell survives: the attack never landed")
+		}
+	}
+}
+
 func TestAttackTrapsInOrder(t *testing.T) {
 	g := duel(t)
 	wall := put(g, 36, 1, 3, 3, true)

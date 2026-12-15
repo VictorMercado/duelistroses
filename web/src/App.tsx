@@ -1,12 +1,15 @@
 import { Canvas, extend, useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import { Suspense, useEffect, useRef } from "react";
-import { TOUCH } from "three";
+import { TOUCH, Vector3 } from "three";
+import { useCameraFocus } from "@/stores/cameraFocus";
 import { Perf } from "r3f-perf";
 import { useUIStore } from "@/stores/uiStore";
 import { selectRole, useGameStore } from "@/stores/gameStore";
 import GameBoard from "@/components/game/GameBoard";
-import FusionSequence, { FusionSkip } from "@/components/game/FusionSequence";
+import FusionSequence, { AnnouncementGuard } from "@/components/game/FusionSequence";
+import { useAnnouncing } from "@/stores/announcing";
+import { paceClock } from "@/game/pace";
 import ControlPanel from "@/components/ui/ControlPanel";
 import MenuTabs from "@/components/ui/MenuTabs";
 import MusicToggle from "@/components/ui/MusicToggle";
@@ -40,6 +43,8 @@ import { startInteraction, useInteraction } from "@/game/interaction";
 import { countFrame } from "@/game/frameStats";
 import { startKeyboard } from "@/input/keyboard";
 import { startGamepad } from "@/input/gamepad";
+import { startUiNav } from "@/input/uiNav";
+import PadHints from "@/components/ui/PadHints";
 import { session } from "@/net/session";
 import { useReplayStore } from "@/net/replay";
 import { ReplayBar, ReplayLoading } from "@/components/ui/Replays";
@@ -96,7 +101,7 @@ const POLAR_FLAT = 90 * DEG;
 // Screen space kept clear of the board for the HUD: the seat panels on top,
 // the action bar below, and a little at the sides. In CSS pixels.
 // Phones stack the action bar in two rows.
-const marginFor = (width: number) => ({ top: width < 640 ? 88 : 92, bottom: width < 640 ? 84 : 60, side: 6 });
+const marginFor = (width: number) => ({ top: width < 640 ? 122 : 154, bottom: width < 640 ? 112 : 136, side: 6 });
 // Phones and tablets (below Tailwind's lg) in the menu: the lobby's panel covers the top
 // of the screen, so the board rests at the bottom, this far (CSS px) above the edge.
 const MENU_BOTTOM_MARGIN = 16;
@@ -170,6 +175,73 @@ function fitCamera(size: number, width: number, height: number, polar = POLAR, a
   return { distance, aim };
 }
 
+// How long the camera takes to close in on a focus (see cameraFocus), and to go back.
+const FOCUS_IN = 0.8;
+const FOCUS_OUT = 0.7;
+const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+
+type Controls = { target: Vector3; enabled: boolean; update: () => void; };
+
+/**
+ * Closes the camera in on what a board effect asks for (see cameraFocus),
+ * centred on screen and seen from the same angle, then eases it back to
+ * where the player had it. The controls are off meanwhile (see useAnnouncing),
+ * so nothing clamps or fights the move.
+ */
+function CameraFocus({ controls }: { controls: { current: Controls | null; }; }) {
+  const camera = useThree((s) => s.camera);
+  const playing = useGameStore((s) => s.view !== null);
+  // Where the camera was before it closed in, and how far in it is (0..1).
+  const home = useRef<{ position: Vector3; target: Vector3; } | null>(null);
+  const last = useRef<{ x: number; y: number; z: number; zoom: number; } | null>(null);
+  const progress = useRef(0);
+  const scratch = useRef({ target: new Vector3(), offset: new Vector3(), close: new Vector3() });
+
+  // Leaving the duel: the camera is refitted from scratch (see Camera), nothing to go back to.
+  useEffect(() => {
+    if (playing) return;
+    home.current = null;
+    progress.current = 0;
+    useCameraFocus.setState({ focus: null, active: false });
+  }, [playing]);
+
+  useFrame((state, delta) => {
+    const c = controls.current;
+    const { focus, active } = useCameraFocus.getState();
+    if (!c || !active) return;
+    if (!home.current) {
+      home.current = { position: camera.position.clone(), target: c.target.clone() };
+      progress.current = 0;
+    }
+    if (focus) last.current = focus;
+    const to = last.current;
+    const dt = Math.min(delta, 0.05);
+    progress.current = focus ? Math.min(1, progress.current + dt / FOCUS_IN) : Math.max(0, progress.current - dt / FOCUS_OUT);
+    const from = home.current;
+    const { target, offset, close } = scratch.current;
+    if (!to || (!focus && progress.current <= 0)) {
+      // Back where it was: the player has the camera again.
+      camera.position.copy(from.position);
+      c.target.copy(from.target);
+      camera.lookAt(c.target);
+      home.current = null;
+      last.current = null;
+      useCameraFocus.setState({ active: false });
+      state.invalidate();
+      return;
+    }
+    const k = easeInOut(progress.current);
+    target.copy(from.target).lerp(close.set(to.x, to.y, to.z), k);
+    offset.copy(from.position).sub(from.target);
+    offset.multiplyScalar(1 + (to.zoom - 1) * k);
+    camera.position.copy(target).add(offset);
+    c.target.copy(target);
+    camera.lookAt(target);
+    state.invalidate(); // the board renders on demand: keep frames coming
+  });
+  return null;
+}
+
 /** Camera and its controls. Inside the canvas so it can fit the board to the screen's shape. */
 function Camera() {
   const enableZoom = useUIStore((s) => s.enableZoom);
@@ -190,6 +262,8 @@ function Camera() {
   const arenaFlat = useUIStore((s) => s.arenaFlat);
   const flat = display && arenaFlat;
   const polar = flat ? POLAR_FLAT : POLAR;
+  // An announcement (a fusion, a battle...) holds the camera still, so it stays centred in full view.
+  const announcing = useAnnouncing();
 
   // The board fills whatever screen it is on, big monitor or portrait phone;
   // landscape phones stay close and pan instead.
@@ -214,9 +288,12 @@ function Camera() {
   }, [invalidate, distance, aim, free, playing, polar]);
 
   return (
+    <>
+    <CameraFocus controls={controls as never} />
     <OrbitControls
       ref={controls as never}
       target={[0, aim, 0]}
+      enabled={!announcing}
       enableDamping={false}
       enableZoom={enableZoom}
       enableRotate={enableRotate}
@@ -243,6 +320,7 @@ function Camera() {
         target.z = Math.max(-range, Math.min(range, target.z));
       }}
     />
+    </>
   );
 }
 
@@ -271,7 +349,7 @@ function Scene() {
   const lowPower = useUIStore((s) => s.lowPower);
 
   return (
-    <Canvas className="canvas" frameloop={showStats ? "always" : "demand"} camera={{ fov: FOV, near: 0.2, far: 150 }} dpr={lowPower ? [1, 1.5] : [1, 2]} onCreated={({ gl }) => { watchRenderer(gl.getContext(), gl.domElement); bindRenderer(gl); }}>
+    <Canvas className="canvas" frameloop={showStats ? "always" : "demand"} camera={{ fov: FOV, near: 0.2, far: 150 }} dpr={lowPower ? [1, 1.5] : [1, 2]} onCreated={({ gl, clock }) => { watchRenderer(gl.getContext(), gl.domElement); bindRenderer(gl); paceClock(clock); }}>
       <color attach="background" args={["black"]} />
       <ambientLight intensity={5} />
       <Suspense fallback={null}>
@@ -297,6 +375,10 @@ export default function App() {
   const menuScreen = useMenuStore((s) => s.screen);
   // Watching a recorded duel: the board as a spectator sees it, with the replay's controls.
   const replaying = useReplayStore((s) => s.doc !== null);
+  // The duel is won: the HUD clears away, leaving the field, its cards and the
+  // last blow (the battle, the shadow realm) to play out, then the result.
+  const finale = useGameStore((s) => s.view?.phase === "finished");
+  const hud = !finale;
   // With an arena display in the room, the board is on the display and phones are controllers.
   const role = useGameStore(selectRole);
   // A sandbox trying the arena display out: a phone's controller sits beside the board.
@@ -312,7 +394,8 @@ export default function App() {
     startDisplaySync();
     const stopKeyboard = startKeyboard();
     const stopGamepad = startGamepad();
-    return () => { stopKeyboard(); stopGamepad(); };
+    const stopUiNav = startUiNav();
+    return () => { stopKeyboard(); stopGamepad(); stopUiNav(); };
   }, []);
 
   return (
@@ -353,9 +436,9 @@ export default function App() {
 
       {inGame && role === "display" && (
         <>
-          <Hud />
-          <EventLog />
-          <FusionSkip />
+          {hud && <Hud audio={audio} />}
+          {hud && <EventLog />}
+          <AnnouncementGuard />
           <DestinyBanner />
           <BeatBanner />
           <BattleOverlay />
@@ -365,21 +448,26 @@ export default function App() {
           <AtkDropFloat />
           <PausedOverlay />
           <GameOver onLeave={leave} />
-          <DisplayBadge />
+          {hud && <DisplayBadge />}
         </>
       )}
 
       <ReplayLoading />
+      <PadHints />
       {inGame && replaying && (
         <>
-          <Hud />
-          <EventLog />
-          <AdminPanel />
-          <FocusPortals />
-          <HandView />
-          <TurnRow />
-          <FusionSkip />
-          <GraveyardView />
+          {hud && (
+            <>
+              <Hud audio={audio} />
+              <EventLog />
+              <AdminPanel />
+              <FocusPortals />
+              <HandView />
+              <TurnRow />
+              <GraveyardView />
+            </>
+          )}
+          <AnnouncementGuard />
           <DestinyBanner />
           <BeatBanner />
           <BattleOverlay />
@@ -390,30 +478,34 @@ export default function App() {
           <CardPreview />
           <TilePreview />
           {/* Read-only: Hand (tap a deck leader to pick whose), Inspect, Graveyard. */}
-          <ActionBar />
+          {hud && <ActionBar />}
           <ReplayBar />
         </>
       )}
 
       {inGame && !replaying && role === "board" && (
         <>
-          <Hud />
-          <EventLog />
-          <AdminPanel />
-          <ThinkingPanel />
-          <TestTools />
-          {phoneTest ? <PhonePreview /> : (
+          {hud && (
             <>
-              <FocusPortals />
-              <HandView />
-              <ActionBar />
-              <TurnRow />
+              <Hud audio={audio} />
+              <EventLog />
+              <AdminPanel />
+              <ThinkingPanel />
+              <TestTools />
+              {phoneTest ? <PhonePreview /> : (
+                <>
+                  <FocusPortals />
+                  <HandView />
+                  <ActionBar />
+                  <TurnRow />
+                </>
+              )}
+              <ChoiceDialog />
+              {/* With the phone preview, the graveyard opens in the phone, as it would. */}
+              {!phoneTest && <GraveyardView />}
             </>
           )}
-          <ChoiceDialog />
-          <FusionSkip />
-          {/* With the phone preview, the graveyard opens in the phone, as it would. */}
-          {!phoneTest && <GraveyardView />}
+          <AnnouncementGuard />
           <DestinyBanner />
           <BeatBanner />
           <BattleOverlay />
@@ -430,7 +522,7 @@ export default function App() {
 
       {/* In a duel on phones and tablets the gear sits under your own HUD panel, and this one
           only shows to close the open panel. Desktops keep it here, in the top-right corner. */}
-      {settingsHere && <button
+      {settingsHere && !(inGame && finale) && <button
         onClick={() => setShowControlPanel(!showControlPanel)}
         className={`fixed right-[max(0.5rem,env(safe-area-inset-right))] top-(--hud-top) z-[70] ${inGame && !showControlPanel ? "hidden lg:flex" : "flex"} h-9 w-9 items-center justify-center  border border-white/20 bg-black/80 text-sm text-white hover:border-yellow-500 pointer-coarse:h-11 pointer-coarse:w-11`}
         title="Settings"
@@ -443,9 +535,9 @@ export default function App() {
           <ControlPanel controlsRef={{ current: null }} {...audio} />
         </div>
       )}
-      <div className="absolute left-2 top-2 z-[70] hidden flex-row gap-2 xl:flex">
+      <div className={`absolute left-2 top-2 z-[70] hidden flex-row gap-2 ${inGame && finale ? "" : "xl:flex"}`}>
         {showFPS && <FPSCounter style="minimal" />}
-        <MusicToggle {...audio} style="minimal" />
+        {!(inGame && hud && role !== "controller") && <MusicToggle {...audio} style="minimal" />}
       </div>
     </div>
   );

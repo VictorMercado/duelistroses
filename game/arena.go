@@ -190,9 +190,9 @@ func (a *Arena) Start(spec ArenaSpec, by string) (*ArenaJob, error) {
 	if (sa.llm != nil && !sa.Priced) || (sb.llm != nil && !sb.Priced) {
 		return nil, errors.New("that model's price is not known, so its budget cannot be enforced")
 	}
-	decks := a.Content.StarterDecks()
+	decks := a.Content.BotDecks()
 	if len(decks) == 0 {
-		return nil, errors.New("there are no starter decks to deal")
+		return nil, errors.New("there are no bot decks to deal")
 	}
 	catalog := a.Content.Catalog()
 	if catalog == nil {

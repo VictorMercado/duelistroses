@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { CardView } from '@/net/protocol';
+import type { CardView, SeatView } from '@/net/protocol';
 import type { Rarity } from '@/types';
 
 /**
@@ -42,6 +42,8 @@ export interface BattleFighter {
   leader?: boolean;
   /** The leader's team, for its rose. */
   team?: number;
+  /** Type/attribute battle bonus applied in this fight (e.g. Kinetic Soldier +2000 vs Warrior). */
+  battleBonus?: { amount: number; vs: string; };
   fell: boolean;
 }
 
@@ -67,6 +69,8 @@ interface StageState {
   battle: BattleAnnouncement | null;
   /** This step's direct attack was shown in the battle overlay, so the board plays no blade for it (see AttackSlashes). */
   attackAnnounced: boolean;
+  /** Seats the update knocks out at a step still to play: their deck leaders stay drawn, as they stood, until then. */
+  fallen: SeatView[];
   set: (stage: { withheld: number[]; ghosts: CardView[]; staged?: CardView[]; terrain: string[] | null; }) => void;
   /**
    * Puts withheld cards on the board, takes ghosts off it, adds ghosts of
@@ -79,6 +83,8 @@ interface StageState {
     moves?: { id: number; x: number; y: number; final?: CardView; }[];
     positions?: { id: number; defense: boolean; }[];
     land?: { tiles: string[]; areas: TerrainArea[]; };
+    /** Seats knocked out at this step: their leaders leave the board. */
+    out?: number[];
   }) => void;
   clear: () => void;
 }
@@ -95,16 +101,26 @@ export const useStageStore = create<StageState>()((set) => ({
   lpOverrides: null,
   battle: null,
   attackAnnounced: false,
+  fallen: [],
   set: ({ withheld, ghosts, staged = [], terrain }) => set({ withheld, ghosts, staged, terrain }),
-  advance: ({ reveal = [], drop = [], add = [], flip = [], moves = [], positions = [], land }) => set((s) => {
+  advance: ({ reveal = [], drop = [], add = [], flip = [], moves = [], positions = [], land, out = [] }) => set((s) => {
     const shifted = land && s.terrain ? shiftTerrain(s.terrain, land.tiles, land.areas) : null;
-    if (!reveal.length && !drop.length && !add.length && !flip.length && !moves.length && !positions.length && !shifted) return s;
+    if (!reveal.length && !drop.length && !add.length && !flip.length && !moves.length && !positions.length && !shifted && !out.length) return s;
     const gone = new Set(drop);
     // A card turned face up in this step (a spell flipped to cast it) that a later step takes away.
     const turned = new Map(flip.map((f) => [f.id, f.num]));
     const moved = new Map(moves.map((m) => [m.id, m]));
     const posed = new Map(positions.map((p) => [p.id, p.defense]));
-    const ghosts = s.ghosts.map((g) => (turned.has(g.id) ? { ...g, num: turned.get(g.id)!, faceDown: false, hidden: false } : g));
+    // A card on its way out still makes the step's moves first: a spell flipped as it
+    // moves goes to its new square, and only then is cast there and used up.
+    const ghosts = s.ghosts.map((g) => {
+      let updated = g;
+      if (turned.has(g.id)) updated = { ...updated, num: turned.get(g.id)!, faceDown: false, hidden: false };
+      if (posed.has(g.id)) updated = { ...updated, defense: posed.get(g.id)! };
+      const mv = moved.get(g.id);
+      if (mv) updated = { ...updated, x: mv.x, y: mv.y };
+      return updated;
+    });
     const nextStaged: CardView[] = [];
     for (const st of s.staged) {
       if (gone.has(st.id)) continue;
@@ -124,10 +140,11 @@ export const useStageStore = create<StageState>()((set) => ({
       withheld: reveal.length ? s.withheld.filter((id) => !reveal.includes(id)) : s.withheld,
       ghosts: [...ghosts.filter((g) => !gone.has(g.id)), ...add.filter((g) => !gone.has(g.id))],
       staged: nextStaged,
+      fallen: out.length ? s.fallen.filter((f) => !out.includes(f.index)) : s.fallen,
       ...(shifted ?? {}),
     };
   }),
-  clear: () => set({ withheld: [], ghosts: [], staged: [], terrain: null, shift: null, banner: null, lpOverrides: null, battle: null, attackAnnounced: false }),
+  clear: () => set({ withheld: [], ghosts: [], staged: [], terrain: null, shift: null, banner: null, lpOverrides: null, battle: null, attackAnnounced: false, fallen: [] }),
 }));
 
 let shiftKey = 0;

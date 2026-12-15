@@ -5,17 +5,31 @@ import { create } from "zustand";
 import { selectCanPause, selectPerspective, useGameStore } from "@/stores/gameStore";
 import { useSessionStore } from "@/stores/sessionStore";
 import { cardArt, catalogCard, HIDDEN_NUM } from "@/game/catalog";
-import { closeTilePreview, commitPicked, graveRarity, graveyardOf, handOwner, visibleHand, inspectCard, inspectCursorCard, inspectCursorTile, pointChoice, pointGraveCard, pointGraveyard, pointHand, press, selectChoice, stagedDefense, useInteraction, type Mode } from "@/game/interaction";
+import { closeTilePreview, commitPicked, graveRarity, graveyardOf, handOwner, showHandOf, visibleHand, inspectCard, inspectCursorCard, inspectCursorTile, pointChoice, pointGraveCard, pointGraveyard, pointHand, press, selectChoice, stagedDefense, useInteraction, type Mode } from "@/game/interaction";
 import { GLYPHS } from "@/input/actions";
 import { keyFor } from "@/input/keyboard";
 import { session } from "@/net/session";
 import { openSandboxReplay, useReplaying } from "@/net/replay";
 import CardFace from "./CardFace";
-import { buttonColor, hintsFor, isGraveChoice, terrainOf, trackBarHeight, type Hint } from "@/game/hints";
-import { ASSET_URL, MONSTER_KINDS, NEGATIVE_TERRAIN, POSITIVE_TERRAIN } from "@/const";
+import { hintsFor, isGraveChoice, terrainOf, trackBarHeight, type Hint } from "@/game/hints";
+import { ASSET_URL, MONSTER_KINDS, NEGATIVE_TERRAIN, POSITIVE_TERRAIN, ROSE_EMBLEMS } from "@/const";
 import type { TerrainType } from "@/types";
 import ExodiaOverlay from "./ExodiaOverlay";
+import { KeyboardHelpButton } from "./KeyboardHelp";
 import { useExodiaStore } from "@/stores/exodiaStore";
+import { DotrAttrOrb, DotrTypeIcon, OrnateGoldFrame, SpinningTerrainTile } from "./DotrKit";
+import {
+  crestArchMdUrl,
+  crestStuddedWideUrl,
+  portraitFrameUrl,
+  dotrTerrainLabel,
+  plaqueEffectUrl,
+  statusDefenseUrl,
+  statusEffectAUrl,
+  statusSpellboundUrl,
+  statusTerrainDownUrl,
+  statusTerrainUpUrl,
+} from "./dotrAssets";
 
 // What each terrain does, worked out from the type table in const.ts so the
 // panel can never disagree with it.
@@ -92,49 +106,13 @@ export function CardHeading({ num, stars = false, large = false }: { num: number
   );
 }
 
-// The portals' frame: gold, like the board's own pieces.
-const PORTAL = "pointer-events-auto overflow-hidden  border-2 border-yellow-700 bg-gray-900 shadow-lg shadow-black/60 transition-transform hover:border-yellow-500 active:scale-95";
-
 /**
- * Two small windows onto whatever is under the cursor: the ground on the
- * left, and the card (or deck leader) standing on it on the right. Tapping
- * one opens it full screen.
+ * Kept as a mount point for App.tsx; the 3-panel Duelists of the Roses bottom
+ * inspector (left card window, center info bar, right 3D terrain window) now
+ * lives in ActionBar so all three ornate gold panels align as one bar.
  */
 export function FocusPortals() {
-  const cursor = useInteraction((s) => s.cursor);
-  const mode = useInteraction((s) => s.mode.kind);
-  const view = useGameStore((s) => s.view);
-  // The hand and the graveyard are in front of the board; the portals would only be in the way.
-  if (!view || mode === "hand" || mode === "grave") return null;
-
-  const half = Math.floor(view.size / 2);
-  const terrain = terrainOf(view.tiles[(cursor.y + half) * view.size + (cursor.x + half)] ?? "normal");
-  const card = view.cards.find((c) => c.x === cursor.x && c.y === cursor.y);
-  const leader = view.seats.find((s) => s.alive && s.leaderX === cursor.x && s.leaderY === cursor.y && s.leaderNum >= 0);
-  const num = card ? card.num : leader?.leaderNum;
-
-  return (
-    // Phones: one portal at each side, above the bar. Tablets keep the log at the left, so both
-    // sit at the right. Desktops flank the action bar (max-w-2xl, centred): terrain to its
-    // left, card to its right, bottoms level with the bar's.
-    <div className="pointer-events-none absolute inset-x-[max(0.5rem,env(safe-area-inset-left))] bottom-[calc(var(--bar-h)+0.5rem+var(--hud-bottom))] z-20 flex items-end justify-between gap-2 font-mono sm:left-auto sm:right-[max(0.5rem,env(safe-area-inset-right))] sm:justify-end lg:right-auto lg:left-1/2 lg:bottom-(--hud-bottom) lg:w-[57rem] lg:-translate-x-1/2 lg:justify-between">
-      <button onClick={inspectCursorTile} className={`${PORTAL} w-20 sm:w-24 md:w-28 [@media(max-height:500px)]:w-16`} aria-label={`${terrain.name} terrain: details`}>
-        <img src={terrain.textureUrl} alt="" className="aspect-square w-full object-cover" draggable={false} />
-        <span className="block truncate border-t-2 border-yellow-700 px-1.5 py-1 text-left text-[11px] font-bold text-yellow-400 sm:text-xs">{terrain.name}</span>
-      </button>
-      {num !== undefined && (
-        <button onClick={inspectCursorCard} className={`${PORTAL} w-20 sm:w-24 md:w-28 [@media(max-height:500px)]:w-16 ${card ? "p-1" : ""}`} aria-label={card ? "Card details" : "Deck leader details"}>
-          {card ? <CardFace num={num} atk={card.atk} def={card.def} terrain={card.terrain} rarity={card.rarity} /> : (
-            // A deck leader: its art, captioned like the terrain window beside it.
-            <>
-              <img src={cardArt(num).art} alt="" draggable={false} className="aspect-square w-full object-cover" />
-              <span className="block truncate border-t-2 border-yellow-700 px-1.5 py-1 text-left text-[11px] font-bold text-yellow-400 sm:text-xs">Leader</span>
-            </>
-          )}
-        </button>
-      )}
-    </div>
-  );
+  return null;
 }
 
 /** The terrain under a square, full screen, with what it does and what stands on it. */
@@ -160,7 +138,9 @@ export function TilePreview() {
         <button onClick={closeTilePreview} className="absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center bg-black/60 text-lg text-white/70 hover:text-white pointer-coarse:h-11 pointer-coarse:w-11" aria-label="Close terrain details">
           ✕
         </button>
-        <img src={terrain.textureUrl} alt={`${terrain.name} terrain`} className="aspect-square w-full object-cover [@media(max-height:500px)]:w-2/5" draggable={false} />
+        <div className="flex aspect-square w-full items-center justify-center dotr-crimson-surface [@media(max-height:500px)]:w-2/5">
+          <SpinningTerrainTile textureUrl={terrain.textureUrl} className="w-[58%]" />
+        </div>
         <div className="space-y-2 border-t-2 border-yellow-700 p-4 [@media(max-height:500px)]:border-l-2 [@media(max-height:500px)]:border-t-0">
           <p className="text-lg font-bold text-yellow-400">{terrain.name} <span className="text-xs font-normal text-white/50">({at.x}, {at.y})</span></p>
           <p className="text-white/85">{terrainNote(name)}</p>
@@ -175,8 +155,6 @@ export function TilePreview() {
 // The Hud's seat panels share these gradients: green for your side, red for the opponent's.
 export const GRADIENT_MINE = "bg-[linear-gradient(to_bottom,#14301f,#3f7a5c_50%,#14301f)]";
 export const GRADIENT_ENEMY = "bg-[linear-gradient(to_bottom,#3a1010,#8a2a2a_50%,#3a1010)]";
-const BAR_MINE = `border-yellow-600/80 ${GRADIENT_MINE}`;
-const BAR_ENEMY = `border-yellow-600/80 ${GRADIENT_ENEMY}`;
 
 const TONE: Record<string, string> = {
   buff: "border-emerald-400/50 bg-emerald-900/60 text-emerald-200",
@@ -276,63 +254,732 @@ export function CardOverview({ mode }: { mode: Mode; }) {
   );
 }
 
-/** What each button does right now. Buttons are clickable, so this is also the touch UI. */
+/** Short label for narrow screens so the command row stays on one clean line inside the center box. */
+const SHORT_ACTION_TEXT: Record<string, string> = {
+  "Next piece": "Next",
+  "Graveyard": "Grave",
+  "Move / confirm on card": "Move / OK",
+  "Confirm on card": "Confirm",
+  "Move / attack": "Move / Atk",
+  "Flip / activate": "Flip",
+  "Step / summon": "Step",
+  "Summon here": "Place",
+  "Mark to fuse": "Fuse",
+  "Next graveyard": "Next grave",
+};
+
+/** Medieval Duelists of the Roses beveled plaque palette for commands inside the crimson center box. */
+function dotrCommandStyle(action: Hint[0], text: string): string {
+  if (action === "COMMIT") {
+    return "border-amber-300/80 bg-[linear-gradient(180deg,#6e4e14,#3d2907)] text-amber-100 hover:brightness-125";
+  }
+  if (action === "CANCEL") {
+    return "border-rose-400/65 bg-[linear-gradient(180deg,#61120e,#330604)] text-rose-100 hover:brightness-125";
+  }
+  if (action === "DETAILS") {
+    return "border-amber-400/65 bg-[linear-gradient(180deg,#4e3110,#291705)] text-amber-200 hover:brightness-125";
+  }
+  if (text === "Play" || text.startsWith("Summon")) {
+    return "dotr-bevel-teal border-amber-400/75 text-cyan-50 hover:brightness-125";
+  }
+  return "border-amber-500/45 bg-[linear-gradient(180deg,#2c0b08,#150403)] text-amber-100/95 hover:border-amber-300 hover:text-white";
+}
+
+/**
+ * Authentic 3-panel Duelists of the Roses bottom HUD:
+ * - Left: Ornate gold-framed crimson CardFace preview box crowned with filigree arch
+ * - Center: Ornate gold-framed crimson inspector & command box crowned with studded gold crest
+ *   - Top 2x2 PS2 grid: Large Card Name + Type/Attribute/Effect on the left, stacked [𝒜 ATK] / [𝒟 DEF] on the right
+ *   - Bottom strip: Integrated beveled command plaques + utility buttons & End Turn
+ * - Right: Ornate gold-framed crimson Terrain box with continuously rotating 3D perspective tile & black nameplate.
+ */
+function DotrBottomInspector({
+  mode,
+  commandRow,
+  phoneTools,
+}: {
+  mode: Mode;
+  commandRow: React.ReactNode;
+  /** Phones only: chat, mic and End turn, in the gap between the card and terrain previews. */
+  phoneTools?: React.ReactNode;
+}) {
+  const cursor = useInteraction((s) => s.cursor);
+  const view = useGameStore((s) => s.view)!;
+  const room = useGameStore((s) => s.room);
+  const perspective = useGameStore(selectPerspective);
+
+  const half = Math.floor(view.size / 2);
+  const tileAt = (x: number, y: number) => view.tiles[(y + half) * view.size + (x + half)] ?? "normal";
+  const cursorTerrainType = tileAt(cursor.x, cursor.y);
+  const terrain = terrainOf(cursorTerrainType);
+  const terrainLabel = dotrTerrainLabel(terrain.type, terrain.name);
+
+  const card =
+    mode.kind === "card"
+      ? view.cards.find((c) => c.id === mode.cardId)
+      : view.cards.find((c) => c.x === cursor.x && c.y === cursor.y);
+  const leader = !card
+    ? view.seats.find((s) => s.alive && s.leaderX === cursor.x && s.leaderY === cursor.y)
+    : undefined;
+
+  const def = card && !card.hidden ? catalogCard(card.num) : undefined;
+  const leaderDef = leader && leader.leaderNum >= 0 ? catalogCard(leader.leaderNum) : undefined;
+  const myTeam = view.seats[perspective]?.team;
+  const cardWhose = card
+    ? card.owner === perspective
+      ? "Yours"
+      : view.seats[card.owner]?.team === myTeam
+        ? "Ally"
+        : "Enemy"
+    : undefined;
+
+  // Live strength on current square or target square while aiming a picked-up monster
+  const aiming = !!card && mode.kind === "card" && (cursor.x !== card.x || cursor.y !== card.y);
+  const ground = card ? (aiming ? cursorTerrainType : tileAt(card.x, card.y)) : cursorTerrainType;
+  const there =
+    card && ((aiming && view.legal?.strength?.[card.id]?.[ground]) || { atk: card.atk, def: card.def });
+  const bonus =
+    card && def?.kind === "monster"
+      ? aiming && there
+        ? there.atk - (card.atk - (card.terrain ?? 0))
+        : card.terrain ?? 0
+      : 0;
+
+  const baseAtk = def?.atk ?? there?.atk ?? 0;
+  const baseDef = def?.def ?? there?.def ?? 0;
+  const atkColor =
+    there && there.atk > baseAtk
+      ? "text-emerald-300"
+      : there && there.atk < baseAtk
+        ? "text-rose-300"
+        : "text-white";
+  const defColor =
+    there && there.def > baseDef
+      ? "text-emerald-300"
+      : there && there.def < baseDef
+        ? "text-rose-300"
+        : "text-white";
+
+  const canInspectInfo = (!!card && !card.hidden) || (!!leader && leader.leaderNum >= 0);
+  const openFocusedDetails = () => {
+    if (card && !card.hidden) inspectCard(card.id);
+    else if (leader && leader.leaderNum >= 0) inspectCursorCard();
+  };
+
+  const hasMonsterEffect =
+    def?.kind === "monster" &&
+    (!!def.text || (def.traits?.length ?? 0) > 0 || !!def.category?.toLowerCase().includes("effect"));
+
+  return (
+    <div
+      ref={trackBarHeight}
+      className="pointer-events-none absolute inset-x-0 bottom-(--hud-bottom) z-40 px-[max(0.375rem,env(safe-area-inset-left))] sm:px-4 lg:px-8"
+    >
+      {/* Phones: the card and terrain previews sit on top, the centre box spans the full width under them */}
+      <div className="mx-auto flex w-full max-w-[90rem] flex-wrap items-end justify-between gap-x-1.5 gap-y-3 sm:flex-nowrap sm:justify-start sm:gap-2.5">
+        {/* LEFT BOX: Ornate Gold & Crimson Card Preview Window */}
+        <div className="pointer-events-auto relative h-[6.5rem] w-[4.85rem] shrink-0 dotr-crimson-surface sm:h-[9.2rem] sm:w-[6.9rem] lg:h-[10.25rem] lg:w-[7.7rem]">
+          <img
+            src={crestArchMdUrl}
+            alt=""
+            aria-hidden
+            draggable={false}
+            className="pointer-events-none absolute left-1/2 top-0 z-30 h-3.5 w-[80%] -translate-x-1/2 -translate-y-[72%] select-none object-contain drop-shadow-[0_2px_3px_#000] sm:h-5"
+          />
+          <OrnateGoldFrame borderPx={10} />
+          {card ? (
+            <button
+              type="button"
+              disabled={!!card.hidden}
+              onClick={!card.hidden ? () => inspectCard(card.id) : undefined}
+              className={`relative z-10 flex size-full items-center justify-center overflow-hidden p-1.5 sm:p-2 ${
+                !card.hidden ? "cursor-pointer transition-transform hover:brightness-110 active:scale-95" : "cursor-default"
+              }`}
+              title={def ? `Inspect ${def.name}` : "Face-down card"}
+              aria-label={def ? `Inspect ${def.name}` : "Face-down card"}
+            >
+              <div className="aspect-[68/98] h-full max-w-full shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
+                <CardFace
+                  num={card.hidden ? HIDDEN_NUM : card.num}
+                  atk={there?.atk}
+                  def={there?.def}
+                  terrain={bonus}
+                  rarity={card.rarity}
+                  className="h-full w-full"
+                />
+              </div>
+            </button>
+          ) : leader && leaderDef ? (
+            <button
+              type="button"
+              onClick={inspectCursorCard}
+              className="relative z-10 flex size-full cursor-pointer items-center justify-center overflow-hidden p-1.5 transition-transform hover:brightness-110 active:scale-95 sm:p-2"
+              title={`Inspect deck leader: ${leaderDef.name}`}
+              aria-label={`Inspect deck leader: ${leaderDef.name}`}
+            >
+              <div className="relative aspect-[68/98] h-full max-w-full shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
+                <CardFace num={leader.leaderNum} className="h-full w-full" />
+                <img
+                  src={ROSE_EMBLEMS[leader.team % ROSE_EMBLEMS.length]}
+                  alt=""
+                  draggable={false}
+                  className="pointer-events-none absolute bottom-1 right-1 size-4 drop-shadow-[0_1px_2px_#000] sm:size-5"
+                />
+              </div>
+            </button>
+          ) : (
+            <div className="size-full" aria-hidden />
+          )}
+        </div>
+
+        {/* Phones: the gap between the two previews holds chat, mic and End turn */}
+        {phoneTools && (
+          <div className="pointer-events-auto flex min-w-0 flex-1 flex-col items-center justify-end gap-2 self-stretch pb-1 sm:hidden">
+            {phoneTools}
+          </div>
+        )}
+
+        {/* CENTER BOX: Authentic PS2 DotR Proportions (Big Name & Type on Left + Stacked [𝒜 ATK] / [𝒟 DEF] on Right) + Command Strip */}
+        <div className="pointer-events-auto relative flex min-w-0 flex-1 flex-col justify-between gap-1.5 px-2.5 py-2 dotr-crimson-surface max-sm:order-last max-sm:basis-full sm:px-3.5 sm:py-2.5 lg:px-4 lg:py-3">
+          <img
+            src={crestStuddedWideUrl}
+            alt=""
+            aria-hidden
+            draggable={false}
+            className="pointer-events-none absolute left-1/2 top-0 z-30 h-3.5 w-auto -translate-x-1/2 -translate-y-[74%] select-none drop-shadow-[0_2px_3px_#000] sm:h-5"
+          />
+          <OrnateGoldFrame borderPx={11} />
+
+          {/* Command bar along the top of the center box, above the card's stats */}
+          <div className="relative z-10 flex flex-wrap items-center gap-1 border-b border-amber-500/25 pb-1.5 sm:flex-nowrap sm:gap-1.5">
+            {commandRow}
+          </div>
+
+          {/* MAIN PS2 2-COLUMN x 2-ROW CARD PREVIEW (phones: name, then type | ATK | DEF on one line) */}
+          <div
+            onClick={canInspectInfo ? openFocusedDetails : undefined}
+            className={`relative z-10 grid grid-cols-[minmax(0,1fr)_auto_auto] gap-1 max-sm:[&>*:not(.inspect-stat):not(.inspect-type)]:col-span-3 sm:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] sm:gap-x-2 sm:gap-y-1.5 ${
+              canInspectInfo ? "cursor-pointer" : ""
+            }`}
+          >
+            {card?.hidden ? (
+              <>
+                {/* Hidden Card Top-Left: "? ? ? ? ? ? ? ? ? ? ? ?" */}
+                <div className="flex h-7 min-w-0 items-center px-2.5 dotr-bevel-crimson sm:h-9 sm:px-3.5 lg:h-[42px]">
+                  {card.class || card.type ? (
+                    <span className="flex min-w-0 items-center gap-2.5 truncate font-sans text-sm font-extrabold tracking-wider text-amber-200 dotr-text-shadow sm:text-[19px] lg:text-[22px]">
+                      <span className="whitespace-nowrap tracking-[0.22em] text-white">? ? ? ?</span>
+                      <span className="truncate text-xs uppercase text-amber-300 sm:text-base">
+                        {[card.type && titleCase(card.type), card.class && titleCase(card.class)].filter(Boolean).join(" · ")}
+                      </span>
+                    </span>
+                  ) : (
+                    <span className="truncate whitespace-nowrap font-sans text-sm font-extrabold tracking-[0.22em] text-white dotr-text-shadow sm:text-[20px] sm:tracking-[0.28em] lg:text-[24px]">
+                      ? ? ? ? ? ? ? ? ? ? ? ?
+                    </span>
+                  )}
+                </div>
+                <div className="hidden sm:block" aria-hidden />
+
+                {/* Hidden Card Bottom-Left: [Slot] + [? ? ? ? ?] + [Slot] */}
+                <div className="flex h-7 min-w-0 items-center gap-1.5 max-sm:order-1 sm:h-9 lg:h-[42px]">
+                  <DotrTypeIcon
+                    kind={card.class}
+                    monsterType={card.type}
+                    className="size-7 sm:size-9 lg:size-[42px]"
+                    title={card.type || card.class ? `Scouted: ${card.type ?? card.class}` : "Unknown card type"}
+                  />
+                  <div className="flex h-full min-w-[7rem] items-center px-3 dotr-bevel-crimson sm:min-w-[11rem] sm:px-4">
+                    <span className="font-sans text-sm font-extrabold tracking-[0.24em] text-white dotr-text-shadow sm:text-[20px] sm:tracking-[0.3em] lg:text-[24px]">
+                      ? ? ? ? ?
+                    </span>
+                  </div>
+                  {card.spellbound ? (
+                    <img
+                      src={statusSpellboundUrl}
+                      alt="Spellbound"
+                      title="Spellbound"
+                      draggable={false}
+                      className="size-7 shrink-0 sm:size-9 lg:size-[42px]"
+                    />
+                  ) : (
+                    <span className="inline-block size-7 shrink-0 dotr-icon-slot sm:size-9 lg:size-[42px]" aria-hidden />
+                  )}
+                </div>
+                <div className="hidden sm:block" aria-hidden />
+              </>
+            ) : def && card && def.kind === "monster" && there ? (
+              <>
+                {/* MONSTER ROW 1 LEFT: Big Card Name */}
+                <div className="flex h-7 min-w-0 items-center justify-between gap-2 px-2.5 dotr-bevel-crimson sm:h-9 sm:px-3.5 lg:h-[42px]">
+                  <span className="truncate font-sans text-sm font-extrabold tracking-[0.07em] text-white dotr-text-shadow sm:text-[20px] lg:text-[24px]">
+                    {def.name}
+                  </span>
+                  <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+                    {(def.level ?? 0) > 0 && (
+                      <span className="font-sans text-xs font-extrabold text-amber-300 dotr-text-shadow sm:text-sm">
+                        ★{def.level}
+                      </span>
+                    )}
+                    {cardWhose && cardWhose !== "Yours" && (
+                      <span
+                        className={`px-1.5 py-0.5 text-[9px] font-extrabold uppercase text-white sm:text-[10px] ${
+                          cardWhose === "Enemy"
+                            ? "bg-red-900/90 ring-1 ring-amber-400/50"
+                            : "bg-teal-900/90 ring-1 ring-amber-400/50"
+                        }`}
+                      >
+                        {cardWhose}
+                      </span>
+                    )}
+                  </span>
+                </div>
+
+                {/* MONSTER ROW 1 RIGHT: [𝒜] + Big Right-Aligned ATK */}
+                <div className="inspect-stat flex h-7 min-w-0 items-center gap-0.5 max-sm:order-2 sm:gap-1.5 sm:h-9 lg:h-[42px]">
+                  <img
+                    src={statusEffectAUrl}
+                    alt="ATK"
+                    title="Attack"
+                    draggable={false}
+                    className="size-6 shrink-0 select-none sm:size-9 lg:size-[42px]"
+                  />
+                  <div className="flex h-full min-w-0 flex-1 items-center justify-end gap-2 px-1.5 dotr-bevel-crimson sm:px-5">
+                    {bonus !== 0 && (
+                      <span
+                        className={`font-mono text-[10px] font-bold max-sm:hidden sm:text-xs ${
+                          bonus > 0 ? "text-emerald-300" : "text-rose-300"
+                        }`}
+                        title={`${bonus > 0 ? "+" : ""}${bonus} ATK/DEF ${aiming ? "moving onto" : "on"} ${terrain.name}`}
+                      >
+                        {bonus > 0 ? `+${bonus}` : bonus}
+                      </span>
+                    )}
+                    <span
+                      className={`font-sans text-sm font-extrabold tracking-normal tabular-nums sm:tracking-[0.18em] dotr-text-shadow sm:text-[21px] lg:text-[25px] ${atkColor}`}
+                    >
+                      {there.atk}
+                    </span>
+                  </div>
+                </div>
+
+                {/* MONSTER ROW 2 LEFT: [Type Icon] + Big Uppercase Type ("AQUA") + [Attr Orb] + [Effect Plaque] + Status Badges */}
+                <div className="inspect-type flex h-7 min-w-0 items-center gap-1 max-sm:order-1 sm:h-9 sm:gap-1.5 lg:h-[42px]">
+                  <DotrTypeIcon
+                    kind="monster"
+                    monsterType={def.type}
+                    className="size-7 sm:size-9 lg:size-[42px]"
+                    title={def.type ? titleCase(def.type) : "Monster"}
+                  />
+                  <div className="flex h-full min-w-0 flex-1 items-center px-2.5 dotr-bevel-crimson sm:px-3.5">
+                    <span className="truncate font-sans text-xs font-extrabold uppercase tracking-[0.08em] text-white dotr-text-shadow sm:text-[19px] sm:tracking-[0.12em] lg:text-[22px]">
+                      {(def.type ?? "MONSTER").replace(/-/g, " ")}
+                    </span>
+                  </div>
+                  <DotrAttrOrb
+                    attribute={def.attribute}
+                    className="size-7 sm:size-9 lg:size-[42px]"
+                    title={def.attribute ? titleCase(def.attribute) : undefined}
+                  />
+                  {hasMonsterEffect && (
+                    <img
+                      src={plaqueEffectUrl}
+                      alt="Effect"
+                      title={def.text || def.traits?.join(" · ") || "Effect Monster"}
+                      draggable={false}
+                      className="h-7 w-auto shrink-0 select-none max-sm:hidden sm:h-9 lg:h-[42px]"
+                    />
+                  )}
+                  {bonus > 0 && (
+                    <img
+                      src={statusTerrainUpUrl}
+                      alt="Terrain bonus"
+                      title={`+${bonus} ATK/DEF on ${terrainLabel}`}
+                      draggable={false}
+                      className="size-7 shrink-0 max-sm:hidden sm:size-9 lg:size-[42px]"
+                    />
+                  )}
+                  {bonus < 0 && (
+                    <img
+                      src={statusTerrainDownUrl}
+                      alt="Terrain penalty"
+                      title={`${bonus} ATK/DEF on ${terrainLabel}`}
+                      draggable={false}
+                      className="size-7 shrink-0 max-sm:hidden sm:size-9 lg:size-[42px]"
+                    />
+                  )}
+                  {!!card.spellbound && (
+                    <img
+                      src={statusSpellboundUrl}
+                      alt="Spellbound"
+                      title="Spellbound"
+                      draggable={false}
+                      className="size-7 shrink-0 sm:size-9 lg:size-[42px]"
+                    />
+                  )}
+                </div>
+
+                {/* MONSTER ROW 2 RIGHT: [𝒟] + Big Right-Aligned DEF (stacked directly under ATK) */}
+                <div className="inspect-stat flex h-7 min-w-0 items-center gap-0.5 max-sm:order-2 sm:gap-1.5 sm:h-9 lg:h-[42px]">
+                  <img
+                    src={statusDefenseUrl}
+                    alt="DEF"
+                    title="Defense"
+                    draggable={false}
+                    className="size-6 shrink-0 select-none sm:size-9 lg:size-[42px]"
+                  />
+                  <div className="flex h-full min-w-0 flex-1 items-center justify-end gap-2 px-1.5 dotr-bevel-crimson sm:px-5">
+                    {card.defense && (
+                      <span className="font-mono text-[10px] font-bold uppercase text-cyan-200/85 max-sm:hidden sm:text-xs">
+                        DEF
+                      </span>
+                    )}
+                    <span
+                      className={`font-sans text-sm font-extrabold tracking-normal tabular-nums sm:tracking-[0.18em] dotr-text-shadow sm:text-[21px] lg:text-[25px] ${defColor}`}
+                    >
+                      {there.def}
+                    </span>
+                  </div>
+                </div>
+              </>
+            ) : def && card ? (
+              <>
+                {/* SPELL / TRAP / POWER-UP / RITUAL */}
+                <div className="flex h-7 min-w-0 items-center justify-between gap-2 px-2.5 dotr-bevel-crimson sm:h-9 sm:px-3.5 lg:h-[42px]">
+                  <span className="truncate font-sans text-sm font-extrabold tracking-[0.07em] text-white dotr-text-shadow sm:text-[20px] lg:text-[24px]">
+                    {def.name}
+                  </span>
+                  {cardWhose && cardWhose !== "Yours" && (
+                    <span
+                      className={`shrink-0 px-1.5 py-0.5 text-[9px] font-extrabold uppercase text-white sm:text-[10px] ${
+                        cardWhose === "Enemy"
+                          ? "bg-red-900/90 ring-1 ring-amber-400/50"
+                          : "bg-teal-900/90 ring-1 ring-amber-400/50"
+                      }`}
+                    >
+                      {cardWhose}
+                    </span>
+                  )}
+                </div>
+
+                {/* Right column spanning both rows for readable spell/trap effect text */}
+                <div className="hidden min-w-0 items-center px-3 py-1 dotr-bevel-crimson sm:row-span-2 sm:flex">
+                  <p className="line-clamp-2 font-sans text-xs font-semibold leading-snug text-amber-50/95 dotr-text-shadow lg:text-sm">
+                    {def.text || `${titleCase(def.category ?? def.kind)} card.`}
+                  </p>
+                </div>
+
+                <div className="flex h-7 min-w-0 items-center gap-1.5 max-sm:order-1 sm:h-9 lg:h-[42px]">
+                  <DotrTypeIcon
+                    kind={def.kind}
+                    category={def.category}
+                    className="size-7 sm:size-9 lg:size-[42px]"
+                    title={def.category ?? titleCase(def.kind)}
+                  />
+                  <div className="flex h-full min-w-0 flex-1 items-center px-2.5 dotr-bevel-crimson sm:px-3.5">
+                    <span className="truncate font-sans text-sm font-extrabold uppercase tracking-[0.12em] text-white dotr-text-shadow sm:text-[19px] lg:text-[22px]">
+                      {def.category ?? def.kind}
+                    </span>
+                  </div>
+                  <DotrAttrOrb
+                    attribute={def.kind === "trap" ? "trap" : "spell"}
+                    className="size-7 sm:size-9 lg:size-[42px]"
+                    title={titleCase(def.kind)}
+                  />
+                  <img
+                    src={plaqueEffectUrl}
+                    alt="Effect"
+                    title={def.text || undefined}
+                    draggable={false}
+                    className="h-7 w-auto shrink-0 select-none sm:h-9 lg:h-[42px]"
+                  />
+                </div>
+              </>
+            ) : leader ? (
+              <>
+                {/* DECK LEADER: Big Name + Rank on Left, Stacked [𝒜 ATK] / [𝒟 DEF] on Right */}
+                <div className="flex h-7 min-w-0 items-center justify-between gap-2 px-2.5 dotr-bevel-crimson sm:h-9 sm:px-3.5 lg:h-[42px]">
+                  <span className="truncate font-sans text-sm font-extrabold tracking-[0.07em] text-white dotr-text-shadow sm:text-[20px] lg:text-[24px]">
+                    {leaderDef?.name ?? (room?.seats[leader.index]?.name || "Deck Leader")}
+                  </span>
+                  <span className="shrink-0 whitespace-nowrap font-sans text-xs font-extrabold text-amber-300 dotr-text-shadow sm:text-sm">
+                    RANK {leader.rank ?? 1}
+                  </span>
+                </div>
+
+                <div className="inspect-stat flex h-7 min-w-0 items-center gap-0.5 max-sm:order-2 sm:gap-1.5 sm:h-9 lg:h-[42px]">
+                  <img
+                    src={statusEffectAUrl}
+                    alt="ATK"
+                    title="Leader Card Attack"
+                    draggable={false}
+                    className="size-6 shrink-0 select-none sm:size-9 lg:size-[42px]"
+                  />
+                  <div className="flex h-full min-w-0 flex-1 items-center justify-end px-1.5 dotr-bevel-crimson sm:px-5">
+                    <span className="font-sans text-sm font-extrabold tracking-normal tabular-nums sm:tracking-[0.18em] text-white dotr-text-shadow sm:text-[21px] lg:text-[25px]">
+                      {leaderDef?.atk ?? "—"}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="inspect-type flex h-7 min-w-0 items-center gap-1 max-sm:order-1 sm:h-9 sm:gap-1.5 lg:h-[42px]">
+                  <DotrTypeIcon
+                    kind="monster"
+                    monsterType={leaderDef?.type}
+                    className="size-7 sm:size-9 lg:size-[42px]"
+                    title={leaderDef?.type ? titleCase(leaderDef.type) : "Deck Leader"}
+                  />
+                  <div className="flex h-full min-w-0 flex-1 items-center justify-between gap-2 overflow-hidden px-2.5 dotr-bevel-crimson sm:px-3.5">
+                    <span className="truncate font-sans text-xs font-extrabold uppercase tracking-[0.1em] text-white dotr-text-shadow sm:text-[18px] lg:text-[21px]">
+                      {(leaderDef?.type ?? "LEADER").replace(/-/g, " ")}
+                    </span>
+                    <span className="shrink-0 whitespace-nowrap font-sans text-xs font-extrabold text-amber-200 dotr-text-shadow sm:text-sm">
+                      LP {leader.lp}
+                    </span>
+                  </div>
+                  <DotrAttrOrb
+                    attribute={leaderDef?.attribute}
+                    className="size-7 sm:size-9 lg:size-[42px]"
+                    title={leaderDef?.attribute ? titleCase(leaderDef.attribute) : undefined}
+                  />
+                </div>
+
+                <div className="inspect-stat flex h-7 min-w-0 items-center gap-0.5 max-sm:order-2 sm:gap-1.5 sm:h-9 lg:h-[42px]">
+                  <img
+                    src={statusDefenseUrl}
+                    alt="DEF"
+                    title="Leader Card Defense"
+                    draggable={false}
+                    className="size-6 shrink-0 select-none sm:size-9 lg:size-[42px]"
+                  />
+                  <div className="flex h-full min-w-0 flex-1 items-center justify-end px-1.5 dotr-bevel-crimson sm:px-5">
+                    <span className="font-sans text-sm font-extrabold tracking-normal tabular-nums sm:tracking-[0.18em] text-white dotr-text-shadow sm:text-[21px] lg:text-[25px]">
+                      {leaderDef?.def ?? "—"}
+                    </span>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                {/* EMPTY TILE */}
+                <div className="flex h-7 min-w-0 items-center justify-between gap-2 px-2.5 dotr-bevel-crimson sm:h-9 sm:px-3.5 lg:h-[42px]">
+                  <span className="truncate font-sans text-sm font-extrabold tracking-[0.1em] text-amber-100 dotr-text-shadow sm:text-[20px] lg:text-[24px]">
+                    {terrainLabel}
+                  </span>
+                  <span className="shrink-0 whitespace-nowrap font-mono text-xs text-white/65 sm:text-sm">
+                    ({cursor.x}, {cursor.y})
+                  </span>
+                </div>
+                <div className="hidden sm:block" aria-hidden />
+
+                <div className="flex h-7 min-w-0 items-center gap-1.5 sm:col-span-2 sm:h-9 lg:h-[42px]">
+                  <span className="inline-block size-7 shrink-0 dotr-icon-slot sm:size-9 lg:size-[42px]" aria-hidden />
+                  <div className="flex h-full min-w-0 flex-1 items-center px-2.5 dotr-bevel-crimson sm:px-3.5">
+                    <span className="truncate font-sans text-xs font-bold text-white/90 dotr-text-shadow sm:text-sm lg:text-base">
+                      {terrainNote(terrain.type)}
+                    </span>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* RIGHT BOX: Ornate Gold & Crimson Continuously Rotating 3D Terrain Window + Black Nameplate */}
+        <button
+          type="button"
+          onClick={inspectCursorTile}
+          aria-label={`${terrainLabel} terrain: details`}
+          title={`${terrainLabel} (${terrain.name}): ${terrainNote(terrain.type)}`}
+          className="pointer-events-auto relative flex h-[6.5rem] w-[4.85rem] shrink-0 cursor-pointer flex-col justify-between dotr-crimson-surface transition-transform hover:brightness-110 active:scale-95 sm:h-[9.2rem] sm:w-[7.25rem] lg:h-[10.25rem] lg:w-[8.25rem]"
+        >
+          <img
+            src={crestArchMdUrl}
+            alt=""
+            aria-hidden
+            draggable={false}
+            className="pointer-events-none absolute left-1/2 top-0 z-30 h-3.5 w-[78%] -translate-x-1/2 -translate-y-[72%] select-none object-contain drop-shadow-[0_2px_3px_#000] sm:h-5"
+          />
+          <OrnateGoldFrame borderPx={11} />
+
+          {/* Continuously Rotating 3D Extruded Terrain Tile Slab */}
+          <div className="relative z-10 flex min-h-0 flex-1 w-full items-center justify-center overflow-visible px-2 pt-1.5 sm:px-3 sm:pt-2">
+            <SpinningTerrainTile textureUrl={terrain.textureUrl} className="w-[64%]" />
+          </div>
+
+          {/* Black Bottom Nameplate ("MEADOW", "FOREST", "SEA", etc.) */}
+          <span className="relative z-10 mx-[5px] mb-[5px] flex h-4 items-center justify-center border-t border-amber-500/60 bg-black px-1 sm:mx-[7px] sm:mb-[7px] sm:h-6">
+            <span className="inline-block origin-center scale-x-90 truncate font-sans text-[10px] font-extrabold uppercase tracking-[0.14em] text-white sm:text-[15px]">
+              {terrainLabel}
+            </span>
+          </span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** What each button does right now, integrated inside the center box of the 3-panel Duelists of the Roses bottom bar. */
 export function ActionBar() {
   const mode = useInteraction((s) => s.mode);
   const device = useInteraction((s) => s.device);
   const busy = useInteraction((s) => s.busy);
   const view = useGameStore((s) => s.view);
   const seat = useGameStore((s) => s.seat);
-  // A replay keeps the bar on its last step too, to look through the hands and graveyards.
+  const logOpen = useLogOpen((s) => s.open);
   const replaying = useReplaying();
   if (!view || (view.phase !== "playing" && !replaying)) return null;
 
-  // Knocked out of a team game: no more orders, just the rest of the duel to watch.
-  if (seat >= 0 && view.seats[seat] && !view.seats[seat].alive) {
+  const knockedOut = seat >= 0 && view.seats[seat] && !view.seats[seat].alive;
+  const choosing = view.pending?.seat === seat;
+  const myTurn = view.turn === seat && !view.pending;
+  const enemyTurn = seat >= 0 && !myTurn && !choosing;
+  const label = (action: Hint[0]) =>
+    action === "COMMIT" ? "" : device === "gamepad" ? GLYPHS.gamepad[action] : keyFor(action).toUpperCase();
+  const hints = hintsFor(mode, choosing, stagedDefense(view, mode), myTurn);
+  const staged = mode.kind === "card" && (mode.flip || mode.switchPosition);
+
+  // Small utility buttons (chat log on phones + voice mic) sit unobtrusively at top-right of Row 1.
+  const headerTools = (
+    <>
+      <button
+        type="button"
+        onClick={() => useLogOpen.setState({ open: !logOpen })}
+        className="flex h-5 w-5 shrink-0 items-center justify-center border border-amber-500/45 bg-black/80 text-[11px] leading-none text-amber-100 hover:border-amber-300 sm:hidden"
+        aria-label={logOpen ? (replaying ? "Hide the log" : "Hide the log and chat") : (replaying ? "Show the log" : "Show the log and chat")}
+        title={logOpen ? "Hide log" : "Show log & chat"}
+      >
+        {logOpen ? "✕" : replaying ? "📜" : "💬"}
+      </button>
+      {!replaying && (
+        <VoiceButton className="pointer-events-auto !h-5 !w-5 !border-amber-500/45 !bg-black/80 !text-[11px] leading-none hover:!border-amber-300 sm:!h-6 sm:!w-6" />
+      )}
+    </>
+  );
+
+  // Phones: chat, mic and End turn sit in the gap between the two previews, sized for a thumb.
+  const phoneTools = (
+    <>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => useLogOpen.setState({ open: !logOpen })}
+          className="flex size-10 shrink-0 items-center justify-center border border-amber-500/45 bg-black/80 text-base leading-none text-amber-100 active:border-amber-300"
+          aria-label={logOpen ? (replaying ? "Hide the log" : "Hide the log and chat") : (replaying ? "Show the log" : "Show the log and chat")}
+        >
+          {logOpen ? "✕" : replaying ? "📜" : "💬"}
+        </button>
+        {!replaying && <VoiceButton className="pointer-events-auto !border-amber-500/45" />}
+      </div>
+      {myTurn && !knockedOut && (
+        <button
+          type="button"
+          onClick={() => press("END_TURN")}
+          disabled={busy}
+          className="flex h-11 w-full max-w-[11rem] items-center justify-center border border-amber-400/80 bg-[linear-gradient(180deg,#175036,#0a2619)] px-3 font-sans text-sm font-extrabold tracking-wide text-emerald-100 shadow-sm shadow-black/80 dotr-text-shadow active:brightness-125 disabled:opacity-50"
+        >
+          End turn
+        </button>
+      )}
+    </>
+  );
+
+  // While Hand or Graveyard modal sits over the board, keep a compact crimson-and-gold command bar.
+  if (mode.kind === "hand" || mode.kind === "grave") {
+    // Phones: two columns, so four actions make a 2x2 grid.
+    const columns = Math.min(hints.length, 2);
     return (
       <div
         ref={trackBarHeight}
-        className="absolute inset-x-[max(0.375rem,env(safe-area-inset-left))] bottom-(--hud-bottom) z-40 mx-auto border border-white/20 bg-black/80 p-3 text-center font-mono text-xs text-white/80 sm:max-w-2xl"
+        className={`absolute inset-x-[max(0.375rem,env(safe-area-inset-left))] bottom-(--hud-bottom) z-40 mx-auto grid grid-cols-(--cols) gap-1.5 border border-amber-500/60 p-1.5 font-sans text-[11px] font-bold text-white dotr-crimson-surface transition-opacity sm:max-w-2xl sm:flex sm:flex-wrap sm:justify-center sm:gap-1.5 sm:text-xs ${
+          busy ? "opacity-50" : ""
+        }`}
+        style={{ "--cols": `repeat(${columns}, minmax(0, 1fr))` } as React.CSSProperties}
       >
-        You are out of the duel. Spectating until it ends.
+        <OrnateGoldFrame borderPx={8} />
+        {hints.map(([action, text]) => (
+          <button
+            key={action}
+            type="button"
+            disabled={enemyTurn || (action === "COMMIT" && !staged)}
+            onClick={() => (action === "COMMIT" ? commitPicked() : press(action))}
+            className={`relative z-10 flex h-10 min-w-0 items-center justify-center gap-1.5 border px-2.5 dotr-text-shadow sm:h-7 disabled:cursor-not-allowed disabled:opacity-40 sm:shrink-0 sm:px-3 ${dotrCommandStyle(action, text)}`}
+          >
+            {label(action) && (
+              <kbd className={`border border-amber-300/30 bg-black/55 px-1 py-px font-mono text-[9px] font-bold text-amber-200 ${device === "gamepad" ? "" : "pointer-coarse:hidden max-md:hidden"}`}>
+                {label(action)}
+              </kbd>
+            )}
+            <span className="truncate">{text}</span>
+          </button>
+        ))}
       </div>
     );
   }
 
-  const choosing = view.pending?.seat === seat;
-  const myTurn = view.turn === seat && !view.pending;
-  // A choice the server asks of me (e.g. a trap response) can come on the opponent's turn.
-  const enemyTurn = seat >= 0 && !myTurn && !choosing;
-  const label = (action: Hint[0]) => (action === "COMMIT" ? "" : device === "gamepad" ? GLYPHS.gamepad[action] : keyFor(action).toUpperCase());
-  // Watching with every hand in view, Hand opens the hand of the deck leader last tapped
-  // (or under the cursor), else of whoever's turn it is; the hand view says whose.
-  const hints = hintsFor(mode, choosing, stagedDefense(view, mode), myTurn);
-  const staged = mode.kind === "card" && (mode.flip || mode.switchPosition);
-  // Phones show every action at once in (at most) two rows: no scrolling.
-  const columns = hints.length > 3 ? Math.ceil(hints.length / 2) : hints.length;
-
-  return (
-    <div
-      ref={trackBarHeight}
-      className={`absolute inset-x-[max(0.375rem,env(safe-area-inset-left))] bottom-(--hud-bottom) z-40 mx-auto grid sm:max-w-2xl grid-cols-(--cols) gap-1 border p-1.5 font-mono text-[11px] text-white transition-[opacity,background] sm:flex sm:flex-wrap sm:justify-center sm:gap-1.5 sm:text-xs ${enemyTurn ? BAR_ENEMY : BAR_MINE} ${busy ? "opacity-50" : ""}`}
-      style={{ "--cols": `repeat(${columns}, minmax(0, 1fr))` } as React.CSSProperties}
-    >
-      <CardOverview mode={mode} />
-      {hints.map(([action, text]) => (
-        <button
-          key={action}
-          // Confirm only means something once a flip or position change is staged;
-          // nothing is clickable while the opponent is moving.
-          disabled={enemyTurn || (action === "COMMIT" && !staged)}
-          onClick={() => (action === "COMMIT" ? commitPicked() : press(action))}
-          className={`flex min-h-9 min-w-0 items-center justify-center gap-1.5 border px-2 py-1 disabled:cursor-not-allowed disabled:opacity-40 sm:shrink-0 sm:px-2.5 sm:py-1.5 pointer-coarse:sm:min-h-10 ${buttonColor(action, text)}`}
-        >
-          {label(action) && <kbd className={`bg-white/15 px-1.5 py-0.5 text-[10px] font-bold ${device === "gamepad" ? "" : "pointer-coarse:hidden"}`}>{label(action)}</kbd>}
-          <span className="truncate">{text}</span>
-        </button>
-      ))}
-    </div>
+  const commandRow = knockedOut ? (
+    <>
+      <span className="font-sans text-[11px] font-bold tracking-wide text-amber-200/85 dotr-text-shadow">
+        Out of the duel · Spectating until it ends
+      </span>
+      <div className="ml-auto flex shrink-0 items-center gap-1 max-sm:hidden">{headerTools}</div>
+    </>
+  ) : (
+    <>
+      <KeyboardHelpButton />
+      {hints.map(([action, text]) => {
+        const shortText = SHORT_ACTION_TEXT[text] ?? text;
+        return (
+          <button
+            key={action}
+            type="button"
+            disabled={enemyTurn || (action === "COMMIT" && !staged)}
+            onClick={() => (action === "COMMIT" ? commitPicked() : press(action))}
+            className={`flex h-[22px] min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap border px-1.5 font-sans text-[10px] font-extrabold tracking-wide shadow-sm shadow-black/80 dotr-text-shadow transition-[filter,border-color] disabled:cursor-not-allowed disabled:opacity-35 sm:h-[25px] sm:flex-none sm:px-2.5 sm:text-[11px] ${dotrCommandStyle(action, text)} ${
+              busy ? "opacity-50" : ""
+            }`}
+          >
+            {label(action) && (
+              <kbd
+                className={`border border-amber-300/30 bg-black/55 px-1 py-px font-mono text-[9px] font-bold leading-none text-amber-200 ${
+                  device === "gamepad" ? "" : "pointer-coarse:hidden max-lg:hidden"
+                }`}
+              >
+                {label(action)}
+              </kbd>
+            )}
+            <span className="truncate sm:hidden">{shortText}</span>
+            <span className="hidden truncate sm:inline">{text}</span>
+          </button>
+        );
+      })}
+      <div className="ml-auto flex shrink-0 items-center gap-1 max-sm:hidden">
+        {headerTools}
+        {myTurn && (
+          <button
+            type="button"
+            onClick={() => press("END_TURN")}
+            disabled={busy}
+            className="flex h-[22px] shrink-0 items-center justify-center gap-1 whitespace-nowrap border border-amber-400/80 bg-[linear-gradient(180deg,#175036,#0a2619)] px-2 font-sans text-[10px] font-extrabold tracking-wide text-emerald-100 shadow-sm shadow-black/80 dotr-text-shadow hover:brightness-125 active:brightness-110 disabled:opacity-50 sm:h-[25px] sm:px-3 sm:text-[11px]"
+          >
+            {device !== "gamepad" && (
+              <kbd className="border border-emerald-300/30 bg-black/55 px-1 py-px font-mono text-[9px] font-bold leading-none text-emerald-200 pointer-coarse:hidden max-lg:hidden">
+                SPACE
+              </kbd>
+            )}
+            {device === "gamepad" && (
+              <kbd className="border border-emerald-300/30 bg-black/55 px-1 py-px font-mono text-[9px] font-bold leading-none text-emerald-200">
+                {GLYPHS.gamepad.END_TURN}
+              </kbd>
+            )}
+            End turn
+          </button>
+        )}
+      </div>
+    </>
   );
+
+  return <DotrBottomInspector mode={mode} commandRow={commandRow} phoneTools={phoneTools} />;
 }
 
 const WIDE_KEY = "duelist.logClosed";
@@ -354,42 +1001,11 @@ function setWideOpen(wide: boolean) {
 }
 
 /**
- * The row just above the action bar, in the middle: the chat button (phones)
- * and End turn, kept apart from the bar so it is never mistaken for one of
- * the card's actions. The previews sit at either side of it. Open panels
- * (hand, graveyard) cover it.
+ * End turn, Voice, and mobile Log controls are now integrated into ActionBar's
+ * command strip above the center crimson inspector bar; kept exported for App.tsx.
  */
 export function TurnRow() {
-  const device = useInteraction((s) => s.device);
-  const busy = useInteraction((s) => s.busy);
-  const myTurn = useGameStore((s) => !!s.view && s.view.phase === "playing" && s.seat >= 0 && s.view.turn === s.seat && !s.view.pending);
-  const logOpen = useLogOpen((s) => s.open);
-  const replaying = useReplaying();
-  return (
-    <div className="pointer-events-none absolute bottom-[calc(var(--bar-h)+0.5rem+var(--hud-bottom))] left-1/2 z-30 flex -translate-x-1/2 items-center gap-2">
-      <button
-        onClick={() => useLogOpen.setState({ open: !logOpen })}
-        className="pointer-events-auto flex h-10 w-10 shrink-0 items-center justify-center border border-white/20 bg-black/80 text-base sm:hidden"
-        aria-label={logOpen ? (replaying ? "Hide the log" : "Hide the log and chat") : (replaying ? "Show the log" : "Show the log and chat")}
-      >
-        {logOpen ? "✕" : replaying ? "📜" : "💬"}
-      </button>
-      {/* A replay has nobody to talk to. */}
-      {!replaying && <VoiceButton className="pointer-events-auto" />}
-      {myTurn && (
-        <button
-          onClick={() => press("END_TURN")}
-          disabled={busy}
-          className="pointer-events-auto flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap border border-green-500/60 bg-green-900/90 px-4 font-mono text-xs font-bold text-white hover:bg-green-800 active:bg-green-700 disabled:opacity-50"
-        >
-          {/* The space bar always ends the turn, whatever else is bound to it. */}
-          {device !== "gamepad" && <kbd className="bg-white/15 px-1.5 py-0.5 text-[10px] pointer-coarse:hidden">SPACE</kbd>}
-          {device === "gamepad" && <kbd className="bg-white/15 px-1.5 py-0.5 text-[10px]">{GLYPHS.gamepad.END_TURN}</kbd>}
-          End turn
-        </button>
-      )}
-    </div>
-  );
+  return null;
 }
 
 /** The hand, fanned across the screen while it is open. */
@@ -456,7 +1072,21 @@ export function HandView() {
           ))}
         </ul>
       )}
-      {watching && view.reveal && <p className="text-sky-200">{ownerName}'s hand. Tap another deck leader to see theirs.</p>}
+      {watching && view.reveal && (
+        <div className="flex flex-wrap items-center justify-center gap-1">
+          {view.reveal.hands.map((h, i) => (
+            <button
+              key={i}
+              onClick={() => showHandOf(i)}
+              aria-pressed={i === owner}
+              className={`border px-2 py-1 pointer-coarse:min-h-9 ${i === owner ? "border-sky-300 bg-sky-800/90 text-white" : "border-white/20 bg-black/70 text-white/70 hover:border-sky-300"}`}
+            >
+              {players[i]?.name || `Seat ${i + 1}`} ({h.length})
+            </button>
+          ))}
+        </div>
+      )}
+      {watching && view.reveal && hand.length === 0 && <p className="text-white/60">{ownerName}'s hand is empty.</p>}
       {watching && !view.reveal && <p className="text-sky-200">You are watching: this is the hand of the duelist you are spectating.</p>}
       <p className="text-white/50">★ {seatView?.stars} summoning stars · {seatView?.playsLeft ? "1 card may be played this turn" : "no card play left this turn"}</p>
     </div>
@@ -621,7 +1251,7 @@ export function EventLog() {
       {!wide && (
         <button
           onClick={() => setWideOpen(true)}
-          className="absolute bottom-[calc(var(--bar-h)+0.5rem+var(--hud-bottom))] left-[max(0.5rem,env(safe-area-inset-left))] z-30 hidden h-10 w-10 items-center justify-center border border-white/20 bg-black/80 text-base hover:border-white/50 sm:flex lg:bottom-[calc(var(--hud-bottom)+10.5rem)]"
+          className="absolute bottom-[calc(var(--bar-h)+0.9rem+var(--hud-bottom))] left-[max(0.5rem,env(safe-area-inset-left))] z-30 hidden h-9 w-9 items-center justify-center border border-amber-500/45 bg-black/85 text-base hover:border-amber-400 sm:flex"
           aria-label={`Show ${what}`}
           title={`Show ${what}`}
         >
@@ -629,7 +1259,7 @@ export function EventLog() {
           {unread && <span className="absolute right-0.5 top-0.5 h-2.5 w-2.5 bg-yellow-300" />}
         </button>
       )}
-    <div className={`absolute bottom-[calc(var(--bar-h)+0.5rem+var(--hud-bottom))] left-[max(0.5rem,env(safe-area-inset-left))] z-30 w-[min(20rem,calc(100vw-1rem))] border border-white/10 bg-black/80 p-2 font-mono text-[11px] leading-snug max-sm:bottom-[calc(var(--bar-h)+3.25rem+var(--hud-bottom))] lg:bottom-[calc(var(--hud-bottom)+10.5rem)] sm:w-56 md:w-64 lg:w-80 sm:bg-black/65 ${open ? "block" : "hidden"} ${wide ? "sm:block" : "sm:hidden"}`}>
+    <div className={`absolute bottom-[calc(var(--bar-h)+0.9rem+var(--hud-bottom))] left-[max(0.5rem,env(safe-area-inset-left))] z-30 w-[min(20rem,calc(100vw-1rem))] border border-amber-500/25 bg-black/85 p-2 font-mono text-[11px] leading-snug sm:w-56 md:w-64 lg:w-72 sm:bg-black/70 ${open ? "block" : "hidden"} ${wide ? "sm:block" : "sm:hidden"}`}>
       <button
         onClick={() => setWideOpen(false)}
         className="absolute right-1 top-1 z-10 hidden h-5 w-5 items-center justify-center text-white/50 hover:bg-white/10 hover:text-white sm:flex"
@@ -730,7 +1360,7 @@ export function AdminPanel() {
   const [decks, setDecks] = useState(false);
   if (!reveal || inTools) return null;
   return (
-    <div className="absolute left-2 top-24 z-30 max-h-[55dvh] w-[min(20rem,calc(100vw-1rem))] overflow-y-auto border border-fuchsia-400/50 bg-black/80 p-2 font-mono text-[11px] text-white">
+    <div className="absolute left-2 top-24 z-30 max-h-[55dvh] w-[min(20rem,calc(100vw-1rem))] overflow-y-auto border max-lg:hidden border-fuchsia-400/50 bg-black/80 p-2 font-mono text-[11px] text-white">
       <p className="flex items-center justify-between font-bold text-fuchsia-300">
         {admin ? "Admin view: nothing is hidden" : "Nothing is hidden"}
         <span className="flex gap-1 font-normal">
@@ -739,6 +1369,24 @@ export function AdminPanel() {
         </span>
       </p>
       {open && <RevealList decks={decks} />}
+    </div>
+  );
+}
+
+/** The same "nothing is hidden" view in the Settings panel on phones and tablets, instead of a box over the board. */
+export function AdminRevealSection() {
+  const reveal = useGameStore((s) => s.view?.reveal);
+  const admin = useSessionStore((s) => !!s.user?.admin);
+  const inTools = useGameStore((s) => s.tools && s.view?.phase === "playing");
+  const [decks, setDecks] = useState(false);
+  if (!reveal || inTools) return null;
+  return (
+    <div className="space-y-2 border border-fuchsia-400/50 bg-black/60 p-3 font-mono text-[11px] text-white lg:hidden">
+      <p className="flex items-center justify-between font-bold text-fuchsia-300">
+        {admin ? "Admin view: nothing is hidden" : "Nothing is hidden"}
+        <button className="border border-white/20 px-2 py-1 font-normal pointer-coarse:min-h-9" onClick={() => setDecks(!decks)}>{decks ? "Hide decks" : "Show decks"}</button>
+      </p>
+      <RevealList decks={decks} />
     </div>
   );
 }
@@ -811,7 +1459,19 @@ export function GameOver({ onLeave }: { onLeave: () => void; }) {
   // A duel between computer players is restarted by whoever set it up.
   const canRematch = seat >= 0 || (!!room && !!user && room.seats.every((s) => s.kind === "bot") && (room.hostId === user.id || !!user.admin));
   const myTeam = view.seats[perspective]?.team;
-  const title = view.winnerTeam === -1 ? "Draw" : perspective < 0 ? `Team ${view.winnerTeam + 1} wins` : view.winnerTeam === myTeam ? "Victory" : "Defeat";
+  const draw = view.winnerTeam === -1;
+  const won = !draw && perspective >= 0 && view.winnerTeam === myTeam;
+  const title = draw ? "Draw" : perspective < 0 ? `Team ${view.winnerTeam + 1} wins` : won ? "You win" : "You lose";
+  // The portrait: our own leader when we won (or drew), else the winning side's.
+  const shown =
+    (won || draw ? view.seats[perspective] : undefined) ??
+    view.seats.find((s) => s.team === view.winnerTeam && s.alive) ??
+    view.seats.find((s) => s.team === view.winnerTeam) ??
+    view.seats[perspective];
+  const portrait = shown && shown.leaderNum >= 0 && catalogCard(shown.leaderNum)
+    ? cardArt(shown.leaderNum).art
+    : ROSE_EMBLEMS[(shown?.team ?? 0) % ROSE_EMBLEMS.length];
+  const rounds = view.round ?? view.turnCount;
   const history = sandbox?.history;
   const cursor = history?.cursor ?? -1;
   const pin = history?.pin ?? -1;
@@ -821,13 +1481,43 @@ export function GameOver({ onLeave }: { onLeave: () => void; }) {
   return (
     // Sits high on the screen rather than centred: the free space
     // splits 1:4 above and below, so it never runs off a short screen.
-    <div className="absolute inset-0 z-50 flex flex-col items-center bg-black/75 font-mono text-white">
+    <div className="absolute inset-0 z-50 flex flex-col items-center bg-black/55 font-sans text-white">
       <div className="flex-1" />
-      <div className="mx-4 border border-yellow-500/60 bg-zinc-900 px-6 py-8 text-center sm:px-10">
-        <p className={`mb-1 text-4xl font-bold ${title === "Defeat" ? "text-rose-400" : "text-yellow-300"}`}>{title}</p>
-        <p className="mb-6 text-xs text-white/60">after {view.round ?? view.turnCount} {(view.round ?? view.turnCount) === 1 ? "round" : "rounds"} · LP {view.seats.map((s) => s.lp).join(" / ")}</p>
+      {/* The result panel: a dark window in a bronze frame with jewelled corners, over the board. */}
+      <div className="result-panel-in relative mx-3 w-[min(46rem,calc(100vw-1.5rem))] border-[3px] border-[#7a4a22] bg-black/90 px-4 pb-5 pt-6 text-center shadow-[0_0_0_1px_#2a1406,inset_0_0_0_1px_#c08a4a,0_12px_40px_rgba(0,0,0,0.9)] sm:px-10 sm:pb-7 sm:pt-8">
+        {(["-left-2 -top-2 [--a:#7fd3cf]", "-right-2 -top-2 [--a:#7fd3cf]", "-left-2 -bottom-2 [--a:#e0553e]", "-right-2 -bottom-2 [--a:#e0553e]"] as const).map((pos) => (
+          <span key={pos} aria-hidden className={`absolute ${pos} size-5 border-2 border-[#b98a3e] bg-[#3a2410] shadow-[0_1px_3px_#000] sm:size-6`}>
+            <span className="absolute inset-1 rotate-45 bg-(--a) shadow-[inset_0_0_3px_rgba(0,0,0,0.6)]" />
+          </span>
+        ))}
+
+        {/* Title plaque */}
+        <div className="relative mx-auto inline-block px-6 py-1.5 dotr-bevel-teal sm:px-12 sm:py-2.5">
+          <OrnateGoldFrame borderPx={7} />
+          <h2 className={`relative z-10 whitespace-nowrap text-3xl uppercase leading-none tracking-[0.08em] sm:text-5xl ${title === "You lose" ? "result-title-lose" : "dotr-gold-digits"}`}>
+            {title}
+          </h2>
+        </div>
+
+        {/* The leader's portrait in a gold frame */}
+        <div className="relative mx-auto mt-5 aspect-[5/4] w-28 overflow-hidden bg-black shadow-[0_4px_14px_rgba(0,0,0,0.9)] sm:mt-7 sm:w-36">
+          <img src={portrait} alt="" draggable={false} className={`size-full object-cover ${title === "You lose" ? "grayscale-[0.6] brightness-75" : ""}`} />
+          <img src={portraitFrameUrl} alt="" aria-hidden draggable={false} className="pointer-events-none absolute inset-0 size-full select-none" />
+        </div>
+
+        <p className="mt-3 font-mono text-[11px] text-white/55">
+          after {rounds} {rounds === 1 ? "round" : "rounds"} · LP {view.seats.map((s) => s.lp).join(" / ")}
+        </p>
+
+        {/* Bobbing "continue" arrow over its pad */}
+        <div aria-hidden className="mx-auto mt-3 flex flex-col items-center sm:mt-4">
+          <span className="result-arrow block h-0 w-0 border-x-[9px] border-t-[11px] border-x-transparent border-t-[#e5482e] drop-shadow-[0_1px_1px_#000]" />
+          <span className="mt-1 block h-[3px] w-8 rounded-full bg-white/70" />
+          <span className="mt-[2px] block h-[2px] w-6 rounded-full bg-white/35" />
+        </div>
+
         {history && (
-          <div className="mb-4 flex flex-wrap justify-center gap-2 text-xs">
+          <div className="mt-4 flex flex-wrap justify-center gap-2 font-mono text-xs">
             {cursor > 0 && (
               <button
                 className="border border-fuchsia-400/60 bg-fuchsia-950/60 px-3 py-2 font-bold text-fuchsia-100 hover:border-fuchsia-300 pointer-coarse:py-2.5"
@@ -854,9 +1544,15 @@ export function GameOver({ onLeave }: { onLeave: () => void; }) {
             )}
           </div>
         )}
-        <div className="flex justify-center gap-3 text-sm">
-          {canRematch && <button className="bg-green-700 px-4 py-2 font-bold hover:bg-green-600 pointer-coarse:py-3" onClick={() => session.rematch()}>Rematch</button>}
-          <button className="border border-white/30 px-4 py-2 hover:border-white pointer-coarse:py-3" onClick={onLeave}>Leave</button>
+        <div className="mt-4 flex justify-center gap-3 text-sm font-extrabold tracking-wide">
+          {canRematch && (
+            <button className="border border-amber-400/80 bg-[linear-gradient(180deg,#175036,#0a2619)] px-5 py-2 text-emerald-100 dotr-text-shadow hover:brightness-125 pointer-coarse:py-3" onClick={() => session.rematch()}>
+              Rematch
+            </button>
+          )}
+          <button className="border border-amber-500/60 bg-[linear-gradient(180deg,#2c0b08,#150403)] px-5 py-2 text-amber-100 dotr-text-shadow hover:border-amber-300 pointer-coarse:py-3" onClick={onLeave}>
+            Leave
+          </button>
         </div>
       </div>
       <div className="flex-[4]" />

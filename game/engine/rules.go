@@ -314,6 +314,9 @@ func (g *Game) actSummon(s *Seat, a Action) error {
 // merged into it) costs nothing, and base was paid for when it was played.
 // A fusion costs its most expensive material, never the card it makes: the
 // player can see that cost in their hand without knowing every recipe.
+// Cards marked together in the hand (no base) merge whatever they are: a pair
+// that neither fuses nor powers up just bonks, the newer card knocking out the
+// older, which lets a player clear unwanted spells from their hand.
 func (g *Game) mergePlan(base *CardDef, cards []*Card) (*CardDef, int, bool) {
 	level := func(d *CardDef) int {
 		if d.IsMonster() {
@@ -328,7 +331,10 @@ func (g *Game) mergePlan(base *CardDef, cards []*Card) (*CardDef, int, bool) {
 	for _, next := range rest {
 		switch g.combineKind(running, next.Def) {
 		case "":
-			return nil, 0, false
+			if base != nil {
+				return nil, 0, false
+			}
+			running, cost = next.Def, level(next.Def)
 		case "fuse":
 			if fused := g.Cat.Fuse(running, next.Def); fused != nil {
 				running, cost = fused, max(cost, level(next.Def))
@@ -648,6 +654,7 @@ func (g *Game) step(c *Card, to Pos) {
 	// Dokurorider leaves wasteland behind it.
 	if e := g.ability(c, "moveTerrain"); e != nil && e.On == "move" && g.Tiles[to] != TerrainLabyrinth && ValidTerrain(e.Terrain) {
 		g.Tiles[to] = e.Terrain
+		g.announceOp(c, "moveTerrain", 0)
 		g.emit(Event{Type: "terrain", Seat: c.Owner, X: to.X, Y: to.Y, Text: e.Terrain})
 	}
 	g.emit(Event{Type: "move", Seat: c.Owner, CardID: c.ID, X: to.X, Y: to.Y})
@@ -762,6 +769,12 @@ func (g *Game) battle(att, def *Card) {
 		Target: def.ID, TargetNum: cardNum(def.Def.Num), TargetAmount: &defStat, TargetDefense: def.Defense,
 		X: target.X, Y: target.Y, Amount: power,
 	})
+	if b, vs := g.battleBonusInfo(att, def); b != 0 {
+		g.emit(Event{Type: "battleBonus", Seat: att.Owner, CardID: att.ID, Num: cardNum(att.Def.Num), X: att.Pos.X, Y: att.Pos.Y, Amount: b, Text: vs})
+	}
+	if b, vs := g.battleBonusInfo(def, att); b != 0 {
+		g.emit(Event{Type: "battleBonus", Seat: def.Owner, CardID: def.ID, Num: cardNum(def.Def.Num), X: def.Pos.X, Y: def.Pos.Y, Amount: b, Text: vs})
+	}
 
 	// Battle damage skips a player whose monster in this fight shields it.
 	hurt := func(seat, amount int, by int) {
@@ -883,10 +896,10 @@ func (g *Game) eatCard(c, occ *Card, castOnLanding bool) {
 	}
 }
 
-// attackSpell is a monster walking onto an enemy spell or trap. Walking onto
-// a trap that answers attacks (Negate Attack, Mirror Force, Mirror Wall) is
-// an attack on it: the defending team's attack traps go off first, and the
-// trap is only trampled if the attack goes ahead.
+// attackSpell is a monster walking onto an enemy spell or trap. That is an
+// attack on the card, as on a monster: the defending team's attack traps
+// (Negate Attack, Mirror Force, Mirror Wall) go off first, and the card is
+// only trampled if the attack goes ahead.
 func (g *Game) attackSpell(att, spell *Card) {
 	from := att.Pos
 	g.reveal(att)
@@ -894,11 +907,9 @@ func (g *Game) attackSpell(att, spell *Card) {
 		return // its own flip took it away
 	}
 	target := spell.Pos
-	if isAttackTrap(spell) {
-		att.Defense = false
-		if g.springAttackTraps(att, spell.Owner) || !att.OnBoard || g.bound(att) {
-			return
-		}
+	att.Defense = false
+	if g.springAttackTraps(att, spell.Owner) || !att.OnBoard || g.bound(att) {
+		return
 	}
 	sprung := false
 	if !spell.OnBoard {

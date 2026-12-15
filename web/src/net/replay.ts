@@ -23,6 +23,8 @@ interface ReplayState {
   index: number;
   playing: boolean;
   speed: number;
+  /** Face-down cards on the field drawn face up (the recording knows them all). */
+  peek: boolean;
 }
 
 /**
@@ -32,7 +34,7 @@ interface ReplayState {
  * else just shows the board as it was.
  */
 export const useReplayStore = create<ReplayState>(() => ({
-  id: '', sandbox: false, pinIndex: -1, doc: null, loading: false, error: '', index: 0, playing: false, speed: 1,
+  id: '', sandbox: false, pinIndex: -1, doc: null, loading: false, error: '', index: 0, playing: false, speed: 1, peek: true,
 }));
 
 /** Whether a replay is on screen: nobody to talk to, nothing to change, only things to look at. */
@@ -195,6 +197,8 @@ function schedule() {
     schedule();
   }, STEP_MS / speed);
 }
+
+export const togglePeek = () => useReplayStore.setState((s) => ({ peek: !s.peek }));
 
 export function setSpeed(speed: number) {
   useReplayStore.setState({ speed });

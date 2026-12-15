@@ -7,6 +7,9 @@ import { director } from './director';
 import { terrainAt } from './terrain';
 import type { CardView, ChainStep, GameEvent, GameView } from '@/net/protocol';
 import type { CatalogCard } from '@/net/api';
+import { monstersPreviews } from './previews/monsters';
+import { spellsPreviews, ANIMATED_SPELL_OPS } from './previews/spells';
+import { trapsPreviews, ANIMATED_TRAP_OPS } from './previews/traps';
 
 /*
  * The sandbox's animation tester. Every animation the board plays is set off
@@ -52,8 +55,8 @@ const pick = (test: (c: CatalogCard) => boolean, fallback = 1) =>
 const sampleMonster = () => pick((c) => c.kind === 'monster' && (c.atk ?? 0) >= 1800 && c.frame !== 'fusion');
 const otherMonster = (not: number) => pick((c) => c.kind === 'monster' && c.num !== not && (c.atk ?? 0) >= 1000 && c.frame !== 'fusion');
 const sampleFusion = () => pick((c) => c.kind === 'monster' && c.frame === 'fusion', sampleMonster());
-const SPECIAL_SPELL_OPS = new Set(['destroySpellsCross', 'destroySpells', 'destroyWeakest', 'swords', 'spellbindExcept', 'spellbindType', 'spellbindStrongest', 'meteor', 'equip', 'terrain', 'burn', 'burnPerEnemy', 'heal', 'healTo', 'destroyType', 'control', 'controlStrongest', 'revive', 'reviveCard', 'draw', 'teleportLeader', 'boost', 'boostOwnDef', 'halveLP']);
-const SPECIAL_TRAP_OPS = new Set(['trapMirrorForce', 'trapWeaken', 'trapRuin', 'trapBind', 'trapDestroy', 'trapNegate']);
+const SPECIAL_SPELL_OPS = new Set(['destroySpellsCross', 'destroySpells', 'destroyWeakest', 'swords', 'spellbindExcept', 'spellbindType', 'spellbindStrongest', 'meteor', 'equip', 'terrain', 'burn', 'burnPerEnemy', 'heal', 'healTo', 'destroyType', 'control', 'controlStrongest', 'revive', 'reviveCard', 'draw', 'teleportLeader', 'boost', 'boostOwnDef', 'halveLP', ...ANIMATED_SPELL_OPS]);
+const SPECIAL_TRAP_OPS = new Set(['trapMirrorForce', 'trapWeaken', 'trapRuin', 'trapBind', 'trapDestroy', 'trapNegate', ...ANIMATED_TRAP_OPS]);
 const sampleSpell = () => pick((c) => c.kind === 'spell' && !!c.effect && !CROSS_STRIKES.has(c.effect.op) && !VOIDS.has(c.effect.op) && !SPECIAL_SPELL_OPS.has(c.effect.op));
 const sampleTrap = () => pick((c) => c.kind === 'trap' && !SPECIAL_TRAP_OPS.has(c.effect?.op ?? ''), 800);
 const sampleEquip = () => pick((c) => c.effect?.op === 'equip', sampleSpell());
@@ -121,6 +124,27 @@ function chain(ctx: PreviewContext, steps: ChainStep[]): Beat[] {
     wait: 400,
   }];
 }
+
+/**
+ * The helpers the per-kind preview files (game/previews) build their entries
+ * with: made-up cards and boards, events as the server sends them.
+ */
+export interface PreviewKit {
+  ev: typeof ev;
+  named: typeof named;
+  nextId: typeof nextId;
+  fakeCard: typeof fakeCard;
+  withCard: typeof withCard;
+  without: typeof without;
+  changed: typeof changed;
+  leaderOf: typeof leaderOf;
+  emptyNear: typeof emptyNear;
+  pick: typeof pick;
+  ofOp: typeof ofOp;
+  sampleMonster: typeof sampleMonster;
+  monsterNum: typeof monsterNum;
+}
+const KIT: PreviewKit = { ev, named, nextId, fakeCard, withCard, without, changed, leaderOf, emptyNear, pick, ofOp, sampleMonster, monsterNum };
 
 // --- the previews --------------------------------------------------------------
 
@@ -822,6 +846,22 @@ export const ANIMATIONS: AnimationPreview[] = [
     beats: (ctx) => [{ events: [ev({ type: 'damage', seat: ctx.me, ...leaderOf(ctx.view, ctx.me), amount: 800, text: 'battle' })], wait: 1600 }],
   },
   {
+    id: 'shadowrealm', label: 'Sent to the shadow realm',
+    note: "A duelist is knocked out: the camera closes in on their deck leader, centred on screen; it reels from the last blow, the ground under it tears open into a violet abyss ringed by a turning seal, shadow tendrils climb out, wrap the piece and drag it down spinning into the dark, and the abyss snaps shut in a burst of light. The banner reads SHADOW REALM and the camera eases back. Plays for every seat eliminated (LP gone or conceded), after the battle overlay and before the result.",
+    beats: (ctx) => {
+      const leader = leaderOf(ctx.view, ctx.foe);
+      const gone: GameView = { ...ctx.view, seats: ctx.view.seats.map((s) => (s.index === ctx.foe ? { ...s, alive: false, lp: 0 } : s)) };
+      return [{
+        view: gone,
+        events: [
+          ev({ type: 'damage', seat: ctx.foe, ...leader, amount: ctx.view.seats[ctx.foe]?.lp ?? 1000, text: 'battle' }),
+          ev({ type: 'eliminated', seat: ctx.foe, text: 'life points reached 0' }),
+        ],
+        wait: 5600,
+      }];
+    },
+  },
+  {
     id: 'flip', label: 'Flip face up / down',
     note: 'The card under the cursor turns over, and back.',
     needsTarget: true,
@@ -866,6 +906,9 @@ export const ANIMATIONS: AnimationPreview[] = [
       return [{ events: [ev({ type: 'rarity', seat: ctx.me, num: monsterNum(ctx), ...ctx.cursor, text: rarity })], wait: 3400 }];
     },
   },
+  ...monstersPreviews(KIT),
+  ...spellsPreviews(KIT),
+  ...trapsPreviews(KIT),
 ];
 
 const RARITY_STEPS = ['rare', 'secret', 'ultra', 'ultimate', 'cosmic'] as const;

@@ -7,8 +7,8 @@ import { clamp01, easeOut, useEffectQueue } from "./effectQueue";
 /*
  * A deck leader recovering LP (Mooyan Curry, Red Medicine, Dian Keto, a
  * monster's healing ability): a ring of light opens on the leader's square, a
- * soft column of green-gold light rises from it, and motes of light spiral up
- * the column and fade. A spell's heal waits for its card to light up.
+ * low double ring of green-gold light rises from it, and motes of light spiral
+ * up from it and fade. A spell's heal waits for its card to light up.
  */
 
 const COLUMN = new CylinderGeometry(0.38, 0.46, 1, 32, 1, true);
@@ -20,7 +20,8 @@ const AFTER_CAST = 0.5; // a spell's light waits for its card to light up (see S
 const RISE = 0.35; // the column grows to full height
 const HOLD = 0.9;
 const FADE = 0.45;
-const HEIGHT = 1.6;
+const HEIGHT = 0.28; // two short rings of light, not a tower
+const MOTE_RISE = 0.7; // the motes drift a little above them
 const MOTES = 14;
 
 interface Glow { x: number; y: number; }
@@ -70,7 +71,7 @@ function Column({ glow, at, lift, clock }: { glow: Glow; at: number; lift: numbe
       const k = clamp01((t - lane.start) / 0.9);
       mote.visible = t >= lane.start && k < 1 && fade > 0;
       const a = lane.angle + k * Math.PI * 1.5;
-      mote.position.set(Math.cos(a) * lane.r, Math.sin(a) * lane.r, 0.05 + HEIGHT * 1.05 * easeOut(k));
+      mote.position.set(Math.cos(a) * lane.r, Math.sin(a) * lane.r, 0.05 + MOTE_RISE * easeOut(k));
       mote.scale.setScalar(0.035 * (1 - k * 0.6));
       (mote.material as MeshBasicMaterial).opacity = (1 - k) * fade;
     });

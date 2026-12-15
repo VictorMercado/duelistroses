@@ -163,7 +163,11 @@ func (c *catalogRows) build() (*snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &snapshot{catalog: catalog, starters: starters}, nil
+	bots, err := loadBotDecks(catalog)
+	if err != nil {
+		return nil, err
+	}
+	return &snapshot{catalog: catalog, starters: starters, bots: bots}, nil
 }
 
 // reload rebuilds the catalog from the database.

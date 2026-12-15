@@ -271,11 +271,11 @@ function Pad({ view, seat }: { view: GameView; seat: number; }) {
         </div>
       </div>
       <div className="flex gap-1">
-        <Small action="PREV" hints={hints}>◀ LB</Small>
+        <Small action="PREV" hints={hints}>◀ LT</Small>
         <Small action="GRAVE" hints={hints}>Grave</Small>
         <Small action="FLIP" hints={hints}>{hints.find(([a]) => a === "FLIP")?.[1] ?? "Flip"}</Small>
         <Small action="POSITION" hints={hints}>{hints.find(([a]) => a === "POSITION")?.[1] ?? "Atk/Def"}</Small>
-        <Small action="NEXT" hints={hints}>RB ▶</Small>
+        <Small action="NEXT" hints={hints}>RT ▶</Small>
       </div>
       {(staged || myTurn) && (
         <div className="flex gap-1">

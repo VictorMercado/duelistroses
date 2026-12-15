@@ -9,6 +9,7 @@ import { DEFAULT_KEYBINDINGS } from "@/const";
 import type { KeyBindings } from "@/types";
 import { BecomeDisplayButton } from "@/components/ui/ArenaDisplay";
 import { useMayDisplay } from "@/game/arenaDisplay";
+import { AdminRevealSection } from "@/components/ui/GameOverlays";
 
 type ControlPanelProps = MusicControls & {
   controlsRef: React.RefObject<any>;
@@ -162,6 +163,8 @@ export default function ControlPanel({
           </div>
         </div>
       </div>}
+
+      {!page && <AdminRevealSection />}
 
       {/* Toggles */}
       <div className="space-y-2 bg-gray-900/30 p-3 border border-white/5">

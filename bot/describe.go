@@ -642,33 +642,44 @@ func (b board) actionText(a engine.Action) string {
 	}
 	switch a.Type {
 	case engine.ActSummon:
-		def := b.def(b.hand[a.CardIDs[0]])
-		what := "card"
-		if def != nil {
-			what = def.Name
+		var names []string
+		for _, id := range a.CardIDs {
+			if d := b.def(b.hand[id]); d != nil {
+				names = append(names, d.Name)
+			} else {
+				names = append(names, "card")
+			}
 		}
+		what := strings.Join(names, " + ")
 		if occupant, ok := b.cards[target]; ok {
 			return fmt.Sprintf("play %s from hand onto your %s at (%d, %d) to combine them", what, name(occupant.ID), a.X, a.Y)
 		}
+		if len(a.CardIDs) > 1 {
+			return fmt.Sprintf("combine %s from hand at (%d, %d) on %s", what, a.X, a.Y, b.terrain(target))
+		}
 		return fmt.Sprintf("play %s from hand at (%d, %d) on %s", what, a.X, a.Y, b.terrain(target))
 	case engine.ActMove:
+		flipPrefix := ""
+		if a.Flip {
+			flipPrefix = "flip and "
+		}
 		for _, s := range b.enemyLeaders() {
 			if s.LeaderX == a.X && s.LeaderY == a.Y {
-				return fmt.Sprintf("%s attacks the enemy leader of seat %d directly (%d LP left) for %d damage", name(a.CardID), s.Index, s.LP, b.byID[a.CardID].Atk)
+				return fmt.Sprintf("%s%s attacks the enemy leader of seat %d directly (%d LP left) for %d damage", flipPrefix, name(a.CardID), s.Index, s.LP, b.byID[a.CardID].Atk)
 			}
 		}
 		if occupant, ok := b.cards[target]; ok {
 			if !b.enemy(occupant.Owner) {
-				return fmt.Sprintf("move %s onto your %s at (%d, %d) to combine them", name(a.CardID), name(occupant.ID), a.X, a.Y)
+				return fmt.Sprintf("%smove %s onto your %s at (%d, %d) to combine them", flipPrefix, name(a.CardID), name(occupant.ID), a.X, a.Y)
 			}
-			return fmt.Sprintf("%s attacks enemy %s at (%d, %d)", name(a.CardID), b.cardText(occupant), a.X, a.Y)
+			return fmt.Sprintf("%s%s attacks enemy %s at (%d, %d)", flipPrefix, name(a.CardID), b.cardText(occupant), a.X, a.Y)
 		}
 		if c := b.byID[a.CardID]; c.Owner == b.o.Seat {
 			if def := b.def(c.Num); def != nil && castOnMove(def, c) {
 				return fmt.Sprintf("move %s to (%d, %d) and activate it there: %s", name(a.CardID), a.X, a.Y, def.Text)
 			}
 		}
-		return fmt.Sprintf("move %s to (%d, %d) on %s", name(a.CardID), a.X, a.Y, b.terrain(target))
+		return fmt.Sprintf("%smove %s to (%d, %d) on %s", flipPrefix, name(a.CardID), a.X, a.Y, b.terrain(target))
 	case engine.ActFlip:
 		if def := b.def(b.byID[a.CardID].Num); def != nil && !def.IsMonster() {
 			return fmt.Sprintf("activate %s: %s", name(a.CardID), def.Text)
@@ -676,6 +687,9 @@ func (b board) actionText(a engine.Action) string {
 		return fmt.Sprintf("flip %s face up", name(a.CardID))
 	case engine.ActPosition:
 		if a.Defense {
+			if a.Flip {
+				return fmt.Sprintf("flip %s face up in defense position", name(a.CardID))
+			}
 			return fmt.Sprintf("switch %s to defense position", name(a.CardID))
 		}
 		return fmt.Sprintf("switch %s to attack position", name(a.CardID))
@@ -741,6 +755,23 @@ func (b board) summonNote(a engine.Action, target engine.Pos) string {
 	def := b.def(b.hand[a.CardIDs[0]])
 	if def == nil {
 		return ""
+	}
+	if len(a.CardIDs) >= 2 {
+		def2 := b.def(b.hand[a.CardIDs[1]])
+		if def2 != nil {
+			terrain := b.terrain(target)
+			if r := b.fuse(def, def2); r != nil {
+				return fmt.Sprintf("FUSES into %s, ATK %d DEF %d on %s (costs %d stars)", r.Name, strength(r.Atk, 0, r, terrain), strength(r.Def, 0, r, terrain), terrain, max(def.Level, def2.Level))
+			}
+			monDef, eqDef := def, def2
+			if !monDef.IsMonster() {
+				monDef, eqDef = def2, def
+			}
+			if monDef.IsMonster() && eqDef.Effect != nil && eqDef.Effect.Op == "equip" {
+				amt := eqDef.Effect.Amount
+				return fmt.Sprintf("summons %s powered up to ATK %d DEF %d on %s (costs %d stars)", monDef.Name, strength(monDef.Atk, amt, monDef, terrain), strength(monDef.Def, amt, monDef, terrain), terrain, monDef.Level)
+			}
+		}
 	}
 	if occ, ok := b.cards[target]; ok {
 		base := b.def(occ.Num)

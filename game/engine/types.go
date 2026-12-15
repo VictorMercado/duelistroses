@@ -403,23 +403,27 @@ type Game struct {
 	// chain, while cards played together are merging, collects each step
 	// for the fusionChain event.
 	chain *[]ChainStep
+	// abilityOp is the op of the currently executing doAbility, stamped onto
+	// ability events emitted by announce.
+	abilityOp string
 }
 
 // Event is something that happened, for the client to animate and log. Events
 // never carry hidden information: a face-down card has no Num here (nil).
 type Event struct {
-	Type   string `json:"type"`
-	Seat   int    `json:"seat"`
-	CardID int    `json:"cardId,omitempty"`
-	Num    *int   `json:"num,omitempty"`
+	Type          string `json:"type"`
+	Seat          int    `json:"seat"`
+	CardID        int    `json:"cardId,omitempty"`
+	Num           *int   `json:"num,omitempty"`
 	Target        int    `json:"target,omitempty"`
 	TargetNum     *int   `json:"targetNum,omitempty"`
 	TargetAmount  *int   `json:"targetAmount,omitempty"`
 	TargetDefense bool   `json:"targetDefense,omitempty"`
-	X      int    `json:"x"`
-	Y      int    `json:"y"`
-	Amount int    `json:"amount,omitempty"`
-	Text   string `json:"text,omitempty"`
+	X             int    `json:"x"`
+	Y             int    `json:"y"`
+	Amount        int    `json:"amount,omitempty"`
+	Text          string `json:"text,omitempty"`
+	Op            string `json:"op,omitempty"`
 	// Steps is set on a fusionChain event: the merges of cards played
 	// together, in the order they happened.
 	Steps []ChainStep `json:"steps,omitempty"`

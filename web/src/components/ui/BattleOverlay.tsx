@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { animNow } from "@/game/pace";
 import CardFace from "./CardFace";
 import { ASSET_URL, ROSE_EMBLEMS, SEAT_COLORS } from "@/const";
 import { cardArt, catalogCard } from "@/game/catalog";
@@ -76,135 +77,162 @@ function makeChips(seed: number): Chip[] {
   return out;
 }
 
+// Canvas backing size; the card occupies the middle 1/2.4 of it so chips have room to fly out.
+const CANVAS_W = 360;
+const CANVAS_H = 520;
+const CARD_W = (CANVAS_W / 2.4) * 1.08; // matches the 1.08 scale at TEAR_AT
+const CARD_H = (CANVAS_H / 2.4) * 1.08;
+
+const loadImage = (src: string) => new Promise<HTMLImageElement | null>((resolve) => {
+  const img = new Image();
+  img.decoding = "async";
+  img.src = src;
+  img.decode().then(() => resolve(img), () => resolve(null));
+});
+
+/**
+ * Composites frame + art once into a card-sized offscreen canvas, so each chip samples a tiny
+ * pre-decoded sprite instead of the full-size source images every frame.
+ */
+async function buildSprite(num: number): Promise<HTMLCanvasElement | null> {
+  const mystery = !catalogCard(num);
+  const info = cardArt(num);
+  const [tpl, art] = await Promise.all([
+    loadImage(mystery ? `${ASSET_URL}/cards/mysteryCard.png` : info.templateSmall),
+    mystery ? Promise.resolve(null) : loadImage(info.art),
+  ]);
+  if (!tpl && !art) return null;
+  const sprite = document.createElement("canvas");
+  sprite.width = Math.round(CARD_W);
+  sprite.height = Math.round(CARD_H);
+  const g = sprite.getContext("2d");
+  if (!g) return null;
+  const { width: w, height: h } = sprite;
+  g.fillStyle = "#513224";
+  g.fillRect(0, 0, w, h);
+  if (tpl) g.drawImage(tpl, 0, 0, w, h);
+  if (art) g.drawImage(art, 0.022 * w, 0.016 * h, 0.956 * w, 0.714 * h);
+  return sprite;
+}
+
+/**
+ * Mounted for every fallen fighter as soon as the battle shows, so the sprite is built well before
+ * the tear; it draws nothing until tearTimeRef goes non-negative, and stops once every chip is gone.
+ */
 function TearCanvas({ num, seed, tearTimeRef }: { num: number; seed: number; tearTimeRef: React.RefObject<number>; }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const chips = useMemo(() => makeChips(seed), [seed]);
-  const artInfo = cardArt(num);
-  const mystery = !catalogCard(num);
 
   useEffect(() => {
-    const tplImg = new Image();
-    const artImg = new Image();
-    tplImg.src = mystery ? `${ASSET_URL}/cards/mysteryCard.png` : artInfo.templateSmall;
-    if (!mystery) artImg.src = artInfo.art;
+    let sprite: HTMLCanvasElement | null = null;
+    let cancelled = false;
+    void buildSprite(num).then((s) => { if (!cancelled) sprite = s; });
+
+    let endT = 0;
+    for (const c of chips) endT = Math.max(endT, c.delay + CHIP_LIFE);
+
+    const cw = CARD_W;
+    const ch = CARD_H;
+    const cx = CANVAS_W / 2;
+    const cy = CANVAS_H / 2;
+    const cellW = cw / COLS + 0.9;
+    const cellH = ch / ROWS + 0.9;
+    const hw = cellW / 2;
+    const hh = cellH / 2;
 
     let raf = 0;
     const draw = () => {
       const canvas = canvasRef.current;
       const t = tearTimeRef.current;
-      if (canvas && t >= 0) {
-        const ctx = canvas.getContext("2d");
-        if (ctx) {
-          const w = canvas.width;
-          const h = canvas.height;
-          ctx.clearRect(0, 0, w, h);
-          // Card occupies the middle 1/2.4 of the canvas so chips have room to fly out.
-          const cw = (w / 2.4) * 1.08; // matches the 1.08 scale at TEAR_AT
-          const ch = (h / 2.4) * 1.08;
-          const cx = w / 2;
-          const cy = h / 2;
-          const cellW = cw / COLS + 0.9;
-          const cellH = ch / ROWS + 0.9;
-          const tplReady = tplImg.complete && tplImg.naturalWidth > 0;
-          const artReady = !mystery && artImg.complete && artImg.naturalWidth > 0;
+      const ctx = canvas?.getContext("2d");
+      if (!ctx || t < 0) {
+        raf = requestAnimationFrame(draw);
+        return;
+      }
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = 1;
+      ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+      if (t >= endT) return; // every chip has burnt out: stop the loop
 
-          for (let i = 0; i < chips.length; i++) {
-            const c = chips[i];
-            const lt = Math.max(0, t - c.delay);
-            const life = clamp01(lt / CHIP_LIFE);
-            if (life >= 1) continue;
-            const alpha = 1 - clamp01((life - 0.65) / 0.35);
-            if (alpha <= 0.01) continue;
+      const sw = sprite ? sprite.width / COLS : 0;
+      const sh = sprite ? sprite.height / ROWS : 0;
+      const edgeRamp = clamp01(t / 0.18);
 
-            // Still-attached pixels keep spinning continuously with the card; detached pixels
-            // fly off from the exact angle & position they peeled away from.
-            const attachT = lt > 0 ? c.delay : t;
-            const theta = BASE_ANGLE + OMEGA * attachT;
-            const cosT = Math.cos(theta);
-            const sinT = Math.sin(theta);
-            const pull = Math.min(1, attachT / 0.35) * 0.03;
-            const lx = (c.hx + c.side * pull) * cw;
-            const ly = c.hy * ch;
-            let px = cx + lx * cosT - ly * sinT;
-            let py = cy + lx * sinT + ly * cosT;
-            if (lt > 0) {
-              const flight = (1 - Math.exp(-2.6 * lt)) / 2.6;
-              const lvx = c.vx * cw;
-              const lvy = c.vy * ch;
-              px += (lvx * cosT - lvy * sinT) * flight;
-              py += (lvx * sinT + lvy * cosT) * flight;
-            }
-            const angle = theta + c.spin * lt;
-            const size = 1 - clamp01((life - 0.35) / 0.65);
-            const flipX = lt > 0.0001 ? Math.abs(Math.cos(c.spin * lt * 0.7)) * 0.8 + 0.2 : 1;
+      for (let i = 0; i < chips.length; i++) {
+        const c = chips[i];
+        const lt = Math.max(0, t - c.delay);
+        const life = clamp01(lt / CHIP_LIFE);
+        if (life >= 1) continue;
+        const alpha = 1 - clamp01((life - 0.65) / 0.35);
+        if (alpha <= 0.01) continue;
+        const size = 1 - clamp01((life - 0.35) / 0.65);
+        if (size <= 0.01) continue;
 
-            ctx.save();
-            ctx.globalAlpha = alpha;
-            ctx.translate(px, py);
-            ctx.rotate(angle);
-            ctx.scale(size * flipX, size);
+        // Still-attached pixels keep spinning continuously with the card; detached pixels
+        // fly off from the exact angle & position they peeled away from.
+        const attachT = lt > 0 ? c.delay : t;
+        const theta = BASE_ANGLE + OMEGA * attachT;
+        const cosT = Math.cos(theta);
+        const sinT = Math.sin(theta);
+        const pull = Math.min(1, attachT / 0.35) * 0.03;
+        const lx = (c.hx + c.side * pull) * cw;
+        const ly = c.hy * ch;
+        let px = cx + lx * cosT - ly * sinT;
+        let py = cy + lx * sinT + ly * cosT;
+        if (lt > 0) {
+          const flight = (1 - Math.exp(-2.6 * lt)) / 2.6;
+          const lvx = c.vx * cw;
+          const lvy = c.vy * ch;
+          px += (lvx * cosT - lvy * sinT) * flight;
+          py += (lvx * sinT + lvy * cosT) * flight;
+        }
+        const angle = theta + c.spin * lt;
+        const sx = size * (lt > 0.0001 ? Math.abs(Math.cos(c.spin * lt * 0.7)) * 0.8 + 0.2 : 1);
+        const sy = size;
+        const ca = Math.cos(angle);
+        const sa = Math.sin(angle);
+        // translate · rotate · scale in one call, no save/restore.
+        ctx.setTransform(ca * sx, sa * sx, -sa * sy, ca * sy, px, py);
 
-            const u = (c.col + 0.5) / COLS;
-            const v = (c.row + 0.5) / ROWS;
-            const inArt = artReady && u >= 0.022 && u <= 0.978 && v >= 0.016 && v <= 0.73;
-            if (inArt) {
-              const au = (u - 0.022) / 0.956;
-              const av = (v - 0.016) / 0.714;
-              const sw = artImg.naturalWidth / COLS;
-              const sh = artImg.naturalHeight / ROWS;
-              ctx.drawImage(
-                artImg,
-                clamp01(au - 0.5 / COLS) * artImg.naturalWidth,
-                clamp01(av - 0.5 / ROWS) * artImg.naturalHeight,
-                sw, sh,
-                -cellW / 2, -cellH / 2, cellW, cellH,
-              );
-            } else if (tplReady) {
-              const sw = tplImg.naturalWidth / COLS;
-              const sh = tplImg.naturalHeight / ROWS;
-              ctx.drawImage(
-                tplImg,
-                (c.col / COLS) * tplImg.naturalWidth,
-                (c.row / ROWS) * tplImg.naturalHeight,
-                sw, sh,
-                -cellW / 2, -cellH / 2, cellW, cellH,
-              );
-            } else {
-              ctx.fillStyle = "#513224";
-              ctx.fillRect(-cellW / 2, -cellH / 2, cellW, cellH);
-            }
+        ctx.globalAlpha = alpha;
+        if (sprite) {
+          ctx.drawImage(sprite, c.col * sw, c.row * sh, sw, sh, -hw, -hh, cellW, cellH);
+        } else {
+          ctx.fillStyle = "#513224";
+          ctx.fillRect(-hw, -hh, cellW, cellH);
+        }
 
-            // White-hot tear edge -> fiery orange ember -> dark char (only once detaching or along crack).
-            if (c.edge > 0 && life < 0.85) {
-              const glow = clamp01(t / 0.18) * c.edge * (1 - life) * 0.85;
-              ctx.fillStyle = `rgba(255, 235, 190, ${glow.toFixed(3)})`;
-              ctx.fillRect(-cellW / 2, -cellH / 2, cellW, cellH);
-            }
-            if (lt > 0) {
-              const ember = clamp01(life / 0.45) * 0.75;
-              ctx.fillStyle = `rgba(255, 107, 30, ${ember.toFixed(3)})`;
-              ctx.fillRect(-cellW / 2, -cellH / 2, cellW, cellH);
-              if (life > 0.45) {
-                const char = clamp01((life - 0.45) / 0.55) * 0.72;
-                ctx.fillStyle = `rgba(30, 5, 5, ${char.toFixed(3)})`;
-                ctx.fillRect(-cellW / 2, -cellH / 2, cellW, cellH);
-              }
-            }
-            ctx.restore();
+        // White-hot tear edge -> fiery orange ember -> dark char (only once detaching or along crack).
+        if (c.edge > 0 && life < 0.85) {
+          ctx.globalAlpha = alpha * edgeRamp * (1 - life) * 0.85;
+          ctx.fillStyle = "#ffebbe";
+          ctx.fillRect(-hw, -hh, cellW, cellH);
+        }
+        if (lt > 0) {
+          ctx.globalAlpha = alpha * clamp01(life / 0.45) * 0.75;
+          ctx.fillStyle = "#ff6b1e";
+          ctx.fillRect(-hw, -hh, cellW, cellH);
+          if (life > 0.45) {
+            ctx.globalAlpha = alpha * clamp01((life - 0.45) / 0.55) * 0.72;
+            ctx.fillStyle = "#1e0505";
+            ctx.fillRect(-hw, -hh, cellW, cellH);
           }
         }
       }
       raf = requestAnimationFrame(draw);
     };
     raf = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(raf);
-  }, [artInfo.art, artInfo.templateSmall, chips, mystery, tearTimeRef]);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+    };
+  }, [chips, num, tearTimeRef]);
 
   return (
     <canvas
       ref={canvasRef}
-      width={360}
-      height={520}
+      width={CANVAS_W}
+      height={CANVAS_H}
       className="pointer-events-none absolute left-1/2 top-1/2 h-[240%] w-[240%] -translate-x-1/2 -translate-y-1/2"
     />
   );
@@ -260,7 +288,7 @@ function FighterSlot({
         {/* Pulsing red halo as the losing card spins up before tearing. */}
         <div
           ref={haloRef}
-          className="pointer-events-none absolute -inset-4 rounded-full bg-red-500/50 opacity-0 blur-xl"
+          className="pointer-events-none absolute -inset-4 rounded-full bg-red-500/50 opacity-0 blur-xl will-change-[opacity]"
         />
 
         <div
@@ -287,9 +315,17 @@ function FighterSlot({
               <span className="text-white">{fighter.stat}</span>
             </div>
           )}
+          {!fighter.leader && fighter.battleBonus && (
+            <div
+              className="absolute inset-x-1 bottom-2 flex items-center justify-center border border-amber-300/80 bg-amber-950/90 px-1.5 py-0.5 text-center text-[10px] font-black uppercase tracking-wider text-amber-200 shadow-[0_0_16px_rgba(251,191,36,0.75)] animate-pulse sm:text-xs"
+            >
+              {fighter.battleBonus.amount > 0 ? `+${fighter.battleBonus.amount}` : fighter.battleBonus.amount}
+              {fighter.battleBonus.vs ? ` vs ${fighter.battleBonus.vs.toUpperCase()}` : ""}
+            </div>
+          )}
         </div>
 
-        {fighter.fell && torn && (
+        {fighter.fell && (
           <TearCanvas num={fighter.num} seed={seed} tearTimeRef={tearTimeRef} />
         )}
       </div>
@@ -324,7 +360,8 @@ function BattleScene({ battle }: { battle: BattleAnnouncement; }) {
       return () => clearTimeout(id);
     }
 
-    const start = performance.now();
+    // On the animations' clock, so it speeds up with them when the duel is behind (see game/pace).
+    const start = animNow();
     let struck = false;
     let startedSpin = false;
     let didTear = false;
@@ -377,8 +414,8 @@ function BattleScene({ battle }: { battle: BattleAnnouncement; }) {
       }
     };
 
-    const tick = (now: number) => {
-      const t = (now - start) / 1000;
+    const tick = () => {
+      const t = (animNow() - start) / 1000;
 
       if (t >= ANNOUNCE_HOLD && !struck) {
         struck = true;
@@ -428,7 +465,11 @@ function BattleScene({ battle }: { battle: BattleAnnouncement; }) {
       role="status"
       aria-live="polite"
     >
-      <div className="flex flex-col items-center gap-3.5 border border-white/25 bg-black/90 px-5 py-4 shadow-2xl backdrop-blur sm:gap-4 sm:px-8 sm:py-6">
+      {/* The ground they fight on is the backdrop, darkened enough to read over. */}
+      <div
+        className="flex flex-col items-center gap-3.5 border border-white/25 bg-black bg-cover bg-center px-5 py-4 shadow-2xl sm:gap-4 sm:px-8 sm:py-6"
+        style={{ backgroundImage: `radial-gradient(ellipse at center, rgba(0,0,0,0.35), rgba(0,0,0,0.8)), url(${terrainUrl(battle.terrain)})` }}
+      >
         <div className="flex flex-col items-center gap-0.5">
           <p className="text-sm font-black uppercase tracking-[0.3em] text-yellow-300 sm:text-lg">
             {battle.defender.leader ? "Direct Attack" : "Battle"}
@@ -484,6 +525,9 @@ function BattleScene({ battle }: { battle: BattleAnnouncement; }) {
     </div>
   );
 }
+
+/** The flat picture of a terrain, as menus show it (the board builds some in 3D from other atlases). */
+const terrainUrl = (terrain?: string) => `${ASSET_URL}/terrains/${terrain || "normal"}.png`;
 
 /**
  * Announces a battle (monster against monster, or a direct attack that gets

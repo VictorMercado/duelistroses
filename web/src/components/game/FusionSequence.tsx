@@ -5,7 +5,9 @@ import YugiohCard from "./YugiohCard";
 import { previewRenderCard } from "@/game/catalog";
 import { playSfx, type Sfx } from "@/game/sfx";
 import { useFusionStore, type FusionChain } from "@/stores/fusionStore";
+import { useAnnouncing } from "@/stores/announcing";
 import type { ChainStep } from "@/net/protocol";
+import MergeAccents from "./effects/MergeAccents";
 
 /*
  * Cards played together, merged one at a time in front of the camera. The
@@ -277,13 +279,9 @@ function Sequence({ chain }: { chain: FusionChain; }) {
   const done = useRef(false);
   const forward = useMemo(() => new Vector3(), []);
 
-  // A tap (or reduced motion) skips straight to the end.
+  // Reduced motion (the system's setting) shows only the outcome. Nothing else cuts it short.
   useEffect(() => {
     if (reducedMotion()) t.current = timeline.total;
-    const skipAt = useFusionStore.getState().skipSeq;
-    return useFusionStore.subscribe((s) => {
-      if (s.skipSeq !== skipAt) t.current = timeline.total;
-    });
   }, [timeline]);
 
   useFrame((state, delta) => {
@@ -353,6 +351,7 @@ function Sequence({ chain }: { chain: FusionChain; }) {
       {timeline.actors.map((actor) => (
         <ActorCard key={actor.key} actor={actor} setRef={(g) => { if (g) groups.current.set(actor.key, g); else groups.current.delete(actor.key); }} />
       ))}
+      <MergeAccents beats={timeline.beats} groups={groups} />
       <mesh ref={flash} geometry={PLANE} position={[0, 0, 0.3]} raycast={() => null}>
         <meshBasicMaterial color="white" transparent opacity={0} depthWrite={false} blending={AdditiveBlending} toneMapped={false} />
       </mesh>
@@ -366,10 +365,13 @@ export default function FusionSequence() {
   return chain ? <Sequence key={chain.key} chain={chain} /> : null;
 }
 
-/** While a fusion plays, a tap anywhere skips it (and keeps the tap off the board). */
-export function FusionSkip() {
-  const playing = useFusionStore((s) => s.queue.length > 0);
-  const skip = useFusionStore((s) => s.skip);
-  if (!playing) return null;
-  return <div className="fixed inset-0 z-[55]" onPointerDown={(e) => { e.preventDefault(); skip(); }} aria-label="Skip fusion" role="button" />;
+/**
+ * While an announcement plays (see useAnnouncing), touches on the board are
+ * held off: the camera stays put so the animation stays centred, and nothing
+ * is cut short. The HUD above it still works.
+ */
+export function AnnouncementGuard() {
+  const announcing = useAnnouncing();
+  if (!announcing) return null;
+  return <div className="fixed inset-0 z-[25] touch-none" onPointerDown={(e) => e.preventDefault()} onWheel={(e) => e.stopPropagation()} aria-hidden />;
 }

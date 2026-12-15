@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { playSfx } from "@/game/sfx";
+import { deckRituals } from "@/game/ritualDeck";
 import { useMenuStore, type LobbyTab } from "@/stores/menuStore";
 import { useSessionStore, type BotStyle } from "@/stores/sessionStore";
 import { useGameStore } from "@/stores/gameStore";
 import { useUIStore } from "@/stores/uiStore";
 import { session } from "@/net/session";
 import {
-  ApiError, createRoom, listMaps, listRooms, myDecks, mySeatedRooms, serverConfig, signIn, starterDecks, whoAmI,
-  type DeckSummary, type LlmModel, type MapSummary, type ServerConfig,
+  ApiError, createRoom, listBotDecks, listMaps, listRooms, myDecks, mySeatedRooms, serverConfig, signIn, starterDecks, whoAmI,
+  type BotDeckSummary, type DeckSummary, type LlmModel, type MapSummary, type ServerConfig,
 } from "@/net/api";
 import type { RoomInfo } from "@/net/protocol";
 import Friends from "./Friends";
@@ -196,9 +197,9 @@ function Dropdown({ label, value, options, onChange, disabled, title }: {
  * The standby screen between picking a game mode and the duel: how each
  * Clanker plays, grouped by team, with the deck and map, then start.
  */
-function ModeSetup({ setup, models, llm, defaultModel, decks, deckLabels, maps, error, onStart, onCancel }: {
+function ModeSetup({ setup, models, llm, defaultModel, decks, botDeckList, deckLabels, maps, error, onStart, onCancel }: {
   setup: GameMode; models: LlmModel[]; llm: boolean; defaultModel: string;
-  decks: DeckSummary[]; deckLabels: Map<string, string>; maps: MapSummary[] | null; error: string;
+  decks: DeckSummary[]; botDeckList: BotDeckSummary[]; deckLabels: Map<string, string>; maps: MapSummary[] | null; error: string;
   onStart: (seats: string[], seatDecks: string[]) => Promise<void>; onCancel: () => void;
 }) {
   const admin = useSessionStore((s) => !!s.user?.admin);
@@ -223,6 +224,15 @@ function ModeSetup({ setup, models, llm, defaultModel, decks, deckLabels, maps, 
       value: deck.id,
       label: deckLabels.get(deck.id) ?? deck.name,
       title: `${deck.name} (cost ${deck.deckCost})`,
+    })),
+  ];
+  const clankerDeckOptions: DropdownOption[] = [
+    { value: "", label: "Random boss deck", title: "Random bot-exclusive boss deck" },
+    ...botDeckList.map((deck) => ({
+      value: deck.id,
+      label: `${deck.name} (${deck.deckCost} DC)`,
+      title: deck.description ? `${deck.name} (${deck.deckCost} DC): ${deck.description}` : `${deck.name} (${deck.deckCost} DC)`,
+      group: "Bot-only boss decks",
     })),
   ];
   const mapOptions: DropdownOption[] = [
@@ -273,7 +283,13 @@ function ModeSetup({ setup, models, llm, defaultModel, decks, deckLabels, maps, 
                   </p>
                   {setup.seats[seat] === "clanker" && (
                     <>
-                      <Dropdown label="Deck" value={botDecks[seat]} options={deckOptions} onChange={(id) => setBotDeck(seat, id)} />
+                      <Dropdown
+                        label="Bot deck"
+                        value={botDecks[seat]}
+                        options={clankerDeckOptions}
+                        onChange={(id) => setBotDeck(seat, id)}
+                        title={botDeckList.find((d) => d.id === botDecks[seat])?.description ?? "Random bot-exclusive boss deck"}
+                      />
                       <ClankerConfig kind={kinds[seat]} onChange={(kind) => setKind(seat, kind)} models={models} llm={llm} admin={admin} defaultModel={defaultModel} />
                     </>
                   )}
@@ -388,6 +404,7 @@ export default function Lobby() {
   const setScreen = useMenuStore((s) => s.setScreen);
   const { notice, setNotice } = useMenuStore();
   const [decks, setDecks] = useState<DeckSummary[]>([]);
+  const [botDeckList, setBotDeckList] = useState<BotDeckSummary[]>([]);
   // The card catalog names each deck's main monster type in the picker.
   const [catalogReady, setCatalogReady] = useState(false);
   useEffect(() => { ensureCatalog().then(() => setCatalogReady(true)).catch(() => { }); }, []);
@@ -442,11 +459,12 @@ export default function Lobby() {
   useEffect(() => {
     if (!token) return;
     let live = true;
-    Promise.all([starterDecks(), myDecks(token).catch(() => [])])
-      .then(([starters, mine]) => {
+    Promise.all([starterDecks(), myDecks(token).catch(() => []), listBotDecks().catch(() => [])])
+      .then(([starters, mine, bots]) => {
         if (!live) return;
         const all = [...mine, ...starters];
         setDecks(all);
+        setBotDeckList(Array.isArray(bots) ? bots : []);
         // A remembered deck that was deleted, or is not ours, would get us
         // turned away from every room: fall back to a random starter.
         const chosen = useSessionStore.getState().deckId;
@@ -466,12 +484,14 @@ export default function Lobby() {
 
   // The chosen deck's leader stands in the middle of the board behind the menu,
   // its cards laid out face up around it: the deck at a glance (none for a random deck).
+  // The cards from outside the deck, its fusions and the monsters its ritual spells summon, line the far edge.
   const setBackdropLeader = useMenuStore((s) => s.setBackdropLeader);
   const setBackdropCards = useMenuStore((s) => s.setBackdropCards);
   useEffect(() => {
     const deck = token && catalogReady ? decks.find((d) => d.id === deckId) : undefined;
     setBackdropLeader(deck && deck.leaderNum >= 0 ? deck.leaderNum : null);
-    setBackdropCards(deck?.cards ?? [], deck?.fusions ?? []);
+    const rituals = deck ? deckRituals(deck.cards).map((r) => r.summon.num) : [];
+    setBackdropCards(deck?.cards ?? [], [...(deck?.fusions ?? []), ...rituals]);
   }, [token, catalogReady, decks, deckId, setBackdropLeader, setBackdropCards]);
   // Leaving the lobby (a duel, the deck builder) clears the board for it.
   useEffect(() => () => setBackdropCards([]), [setBackdropCards]);
@@ -504,6 +524,8 @@ export default function Lobby() {
   const [setup, setSetup] = useState<GameMode | null>(null);
   // The game modes section of the start panel, folded under its title.
   const [modesOpen, setModesOpen] = useState(false);
+  // Phones and tablets can fold the start menu down to its title, to see the deck and map behind it.
+  const [startFolded, setStartFolded] = useState(false);
 
   // Seats are "human" or a Clanker's ("bot", "bot:<personality>", "bot:llm:<model>").
   // A lobby waits for its host to start and is only reachable by invitation or link.
@@ -551,18 +573,32 @@ export default function Lobby() {
   const setShowMenuBoard = useUIStore((s) => s.setShowMenuBoard);
   const shownOn = (...tabs: LobbyTab[]) => (tabs.includes(tab) ? "" : "max-lg:hidden");
   return (
-    <div className="pointer-events-auto absolute inset-0 flex flex-col gap-3 overflow-y-auto overscroll-contain p-3 pt-(--menu-top) pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] font-mono text-white lg:pointer-events-none lg:flex-row lg:items-start lg:justify-between lg:overflow-hidden">
+    <div className={`${startFolded && tab === "start" ? "max-lg:pointer-events-none" : ""} pointer-events-auto absolute inset-0 flex flex-col gap-3 overflow-y-auto overscroll-contain p-3 pt-(--menu-top) pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] font-mono text-white lg:pointer-events-none lg:flex-row lg:items-start lg:justify-between lg:overflow-hidden`}>
       {profileOpen && <ProfileModal onClose={() => setProfileOpen(false)} />}
 
-      <section className={`${panel} lg:w-[20rem] xl:w-[26rem] ${shownOn("start")}`}>
+      <section className={`${panel} lg:w-[20rem] xl:w-[26rem] ${shownOn("start")} ${startFolded ? "max-lg:gap-0 max-lg:py-2" : ""}`}>
         <header>
           <div className="flex items-center justify-between gap-2">
-            <h1 className="text-3xl font-bold tracking-wide text-yellow-300">Duelist City</h1>
-            {signedIn && <AvatarButton className="lg:hidden" onClick={() => setProfileOpen(true)} />}
+            <h1 className={`font-bold tracking-wide text-yellow-300 ${startFolded ? "text-3xl max-lg:text-xl" : "text-3xl"}`}>Duelist City</h1>
+            <div className="flex items-center gap-2">
+              {signedIn && !startFolded && <AvatarButton className="lg:hidden" onClick={() => setProfileOpen(true)} />}
+              {/* Folds the menu away, leaving the deck and map behind it in view. */}
+              <button
+                className="flex size-10 items-center justify-center border border-yellow-600/60 bg-black/50 text-yellow-300 hover:border-yellow-400 lg:hidden"
+                onClick={() => setStartFolded((folded) => !folded)}
+                aria-expanded={!startFolded}
+                aria-controls="start-menu"
+                aria-label={startFolded ? "Show the menu" : "Hide the menu"}
+              >
+                <span aria-hidden className={`transition-transform duration-200 ${startFolded ? "" : "rotate-180"}`}>▾</span>
+              </button>
+            </div>
           </div>
-          <p className="text-sm text-white/60">Tactical card duels on a living board.</p>
-          <ServerStatus state={server} />
+          <div className={startFolded ? "max-lg:hidden" : ""}>
+            <ServerStatus state={server} />
+          </div>
         </header>
+        <div id="start-menu" className={`contents ${startFolded ? "max-lg:hidden" : ""}`}>
 
         {notice && (
           <div className="flex items-start justify-between gap-2 border border-rose-400/60 bg-rose-950/50 p-2.5 text-sm text-rose-200">
@@ -612,19 +648,21 @@ export default function Lobby() {
             </div>
 
             {/* The chosen deck is laid out on the board behind the menu; off shows the bare field. */}
-            <label className={`flex items-center gap-2 text-xs text-white/60 pointer-coarse:min-h-10 ${deckId ? "cursor-pointer" : "opacity-40"}`}>
-              <input type="checkbox" className="size-4 accent-yellow-500" checked={showMenuDeck} disabled={!deckId}
-                onChange={(e) => setShowMenuDeck(e.target.checked)} />
-              Show the deck's cards on the board
-            </label>
-            <label className="flex cursor-pointer items-center gap-2 text-xs text-white/60 pointer-coarse:min-h-10">
-              <input type="checkbox" className="size-4 accent-yellow-500" checked={showMenuBoard}
-                onChange={(e) => setShowMenuBoard(e.target.checked)} />
-              Show the board under the cards
-            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <label className={`flex items-center gap-2 text-xs text-white/60 pointer-coarse:min-h-10 ${deckId ? "cursor-pointer" : "opacity-40"}`}>
+                <input type="checkbox" className="size-4 accent-yellow-500" checked={showMenuDeck} disabled={!deckId}
+                  onChange={(e) => setShowMenuDeck(e.target.checked)} />
+                Show deck
+              </label>
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-white/60 pointer-coarse:min-h-10">
+                <input type="checkbox" className="size-4 accent-yellow-500" checked={showMenuBoard}
+                  onChange={(e) => setShowMenuBoard(e.target.checked)} />
+                Show field
+              </label>
+            </div>
 
             {/* One tap into a duel: the deck and map above, against the rule-based bot, balanced. */}
-            <button className={`${button} w-full py-3 text-base`} onClick={() => start("1v1", ["human", "bot:balanced"])}>
+            <button data-nav-default className={`${button} w-full py-3 text-base`} onClick={() => start("1v1", ["human", "bot:balanced"])}>
               ⚔️ Quick duel
               <span className="block text-[11px] font-normal text-black/70">1v1 against a rules Clanker · balanced</span>
             </button>
@@ -677,6 +715,7 @@ export default function Lobby() {
                 llm={llm}
                 defaultModel={model?.id ?? ""}
                 decks={decks}
+                botDeckList={botDeckList}
                 deckLabels={deckLabels}
                 maps={maps}
                 error={error}
@@ -708,6 +747,7 @@ export default function Lobby() {
             </button>
           </>
         )}
+        </div>
       </section>
 
       <section className={`${panel} lg:w-[20rem] xl:w-[26rem] ${shownOn("live", "friends")}`}>
@@ -891,7 +931,7 @@ export function WaitingRoom({ onLeave }: { onLeave: () => void; }) {
 
             {/* At the bottom: start on the left (the host's), leave on the right. */}
             <div className="flex items-center gap-2 border-t border-white/10 pt-4">
-              {room.lobby && host && !display && <button className={button} disabled={!ready} onClick={() => session.lobby({ t: "start" })}>Start duel</button>}
+              {room.lobby && host && !display && <button data-nav-default className={button} disabled={!ready} onClick={() => session.lobby({ t: "start" })}>Start duel</button>}
               <button className={`${leaveButton} ml-auto`} onClick={onLeave}>Leave</button>
             </div>
           </>

@@ -56,6 +56,9 @@ export default defineConfig({
       workbox: {
         // Never answer API or websocket routes from the app shell.
         navigateFallbackDenylist: [/^\/api\//, /^\/ws\//, /^\/assets\//, /^\/grafana\//, /^\/\.well-known\//],
+        // The main bundle is past workbox's 2 MiB default; over the limit the
+        // build fails and the offline shell would miss it.
+        maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
       },
       includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'masked-icon.svg'],
       manifest: {
