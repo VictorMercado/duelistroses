@@ -36,7 +36,7 @@ import { ActionBar, AdminPanel, ThinkingPanel, ChoiceDialog, EventLog, FocusPort
 import { BaseHolographicMaterial } from "@/shaders/BaseHolographic";
 import { GodRaysMaterial } from "@/shaders/GodRays";
 import { FoilMaterial } from "@/shaders/Foil";
-import { useIsMobileLandscape } from "@/hooks/useIsMobile";
+import { useHudInsets } from "@/stores/hudInsets";
 import { useGameAudio } from "@/hooks/useGameAudio";
 import { useWakeLock } from "@/hooks/useWakeLock";
 import { startInteraction, useInteraction } from "@/game/interaction";
@@ -115,8 +115,11 @@ const MIN_ZOOM = 0.35;
  * Seen at an angle the near edge looks bigger than the far one, so aiming at the
  * board's middle would leave it off-centre; the aim is shifted to even it out.
  */
-function fitCamera(size: number, width: number, height: number, polar = POLAR, anchorBottom = false) {
-  const MARGIN = anchorBottom ? { ...marginFor(width), bottom: MENU_BOTTOM_MARGIN } : marginFor(width);
+function fitCamera(size: number, width: number, height: number, polar = POLAR, anchorBottom = false, hud?: { top: number; bottom: number; }) {
+  // In a duel the HUD's measured edges (it is scaled and laid out per screen) win over the fixed guesses.
+  const base = marginFor(width);
+  const measured = hud && hud.top > 0 && hud.bottom > 0 ? { ...base, top: hud.top + 8, bottom: hud.bottom + 8 } : base;
+  const MARGIN = anchorBottom ? { ...base, bottom: MENU_BOTTOM_MARGIN } : measured;
   const aspect = width / Math.max(1, height);
   // Where the board may reach, in normalised screen units (-1..1).
   const top = 1 - (2 * MARGIN.top) / height;
@@ -253,7 +256,7 @@ function Camera() {
   const size = useGameStore((s) => s.view?.size) ?? backdropSize ?? 7;
   const width = useThree((s) => s.size.width);
   const height = useThree((s) => s.size.height);
-  const isMobileLandscape = useIsMobileLandscape();
+  const hud = useHudInsets();
   const controls = useRef<{ target: { x: number; y: number; z: number; }; getDistance: () => number; update: () => void; object: { position: { set: (x: number, y: number, z: number) => void; }; }; } | null>(null);
   const invalidate = useThree((s) => s.invalidate);
   const playing = useGameStore((s) => s.view !== null);
@@ -265,11 +268,11 @@ function Camera() {
   // An announcement (a fusion, a battle...) holds the camera still, so it stays centred in full view.
   const announcing = useAnnouncing();
 
-  // The board fills whatever screen it is on, big monitor or portrait phone;
-  // landscape phones stay close and pan instead.
-  const fit = fitCamera(size, width, height, polar, !playing && width < LG);
-  const distance = isMobileLandscape ? size + 4 : fit.distance;
-  const aim = isMobileLandscape || free ? 0 : fit.aim;
+  // The board fills whatever screen it is on, big monitor, portrait phone or
+  // a phone on its side, between the HUD's top and bottom; pinch to go closer.
+  const fit = fitCamera(size, width, height, polar, !playing && width < LG, playing ? hud : undefined);
+  const distance = fit.distance;
+  const aim = free ? 0 : fit.aim;
 
   // Start fully zoomed out, the whole board in view: on load, when the screen's
   // shape or the board's size changes the fit, and on going between the menu

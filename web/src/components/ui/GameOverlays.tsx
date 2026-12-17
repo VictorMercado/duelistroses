@@ -11,7 +11,7 @@ import { keyFor } from "@/input/keyboard";
 import { session } from "@/net/session";
 import { openSandboxReplay, useReplaying } from "@/net/replay";
 import CardFace from "./CardFace";
-import { hintsFor, isGraveChoice, terrainOf, trackBarHeight, type Hint } from "@/game/hints";
+import { hintsFor, isGraveChoice, terrainOf, trackBarHeight, trackInspector, type Hint } from "@/game/hints";
 import { ASSET_URL, MONSTER_KINDS, NEGATIVE_TERRAIN, POSITIVE_TERRAIN, ROSE_EMBLEMS } from "@/const";
 import type { TerrainType } from "@/types";
 import ExodiaOverlay from "./ExodiaOverlay";
@@ -372,11 +372,11 @@ function DotrBottomInspector({
 
   return (
     <div
-      ref={trackBarHeight}
-      className="pointer-events-none absolute inset-x-0 bottom-(--hud-bottom) z-40 px-[max(0.375rem,env(safe-area-inset-left))] sm:px-4 lg:px-8"
+      ref={trackInspector}
+      className="hud-scale-bottom pointer-events-none absolute left-0 bottom-(--hud-bottom) z-40 px-[max(0.375rem,env(safe-area-inset-left))] sm:px-4 lg:px-8"
     >
-      {/* Phones: the card and terrain previews sit on top, the centre box spans the full width under them */}
-      <div className="mx-auto flex w-full max-w-[90rem] flex-wrap items-end justify-between gap-x-1.5 gap-y-3 sm:flex-nowrap sm:justify-start sm:gap-2.5">
+      {/* Stacked (phones, upright tablets): the card and terrain previews sit on top, the centre box spans the full width under them */}
+      <div className="mx-auto flex w-full max-w-[90rem] flex-wrap items-end justify-between gap-x-1.5 gap-y-3 spread:flex-nowrap spread:justify-start spread:gap-2.5">
         {/* LEFT BOX: Ornate Gold & Crimson Card Preview Window */}
         <div className="pointer-events-auto relative h-[6.5rem] w-[4.85rem] shrink-0 dotr-crimson-surface sm:h-[9.2rem] sm:w-[6.9rem] lg:h-[10.25rem] lg:w-[7.7rem]">
           <img
@@ -434,13 +434,13 @@ function DotrBottomInspector({
 
         {/* Phones: the gap between the two previews holds chat, mic and End turn */}
         {phoneTools && (
-          <div className="pointer-events-auto flex min-w-0 flex-1 flex-col items-center justify-end gap-2 self-stretch pb-1 sm:hidden">
+          <div className="pointer-events-auto flex min-w-0 flex-1 flex-col items-center justify-end gap-2 self-stretch pb-1 spread:hidden">
             {phoneTools}
           </div>
         )}
 
         {/* CENTER BOX: Authentic PS2 DotR Proportions (Big Name & Type on Left + Stacked [𝒜 ATK] / [𝒟 DEF] on Right) + Command Strip */}
-        <div className="pointer-events-auto relative flex min-w-0 flex-1 flex-col justify-between gap-1.5 px-2.5 py-2 dotr-crimson-surface max-sm:order-last max-sm:basis-full sm:px-3.5 sm:py-2.5 lg:px-4 lg:py-3">
+        <div className="pointer-events-auto relative flex min-w-0 flex-1 flex-col justify-between gap-1.5 px-2.5 py-2 dotr-crimson-surface stacked:order-last stacked:basis-full sm:px-3.5 sm:py-2.5 lg:px-4 lg:py-3">
           <img
             src={crestStuddedWideUrl}
             alt=""
@@ -827,6 +827,7 @@ export function ActionBar() {
   const view = useGameStore((s) => s.view);
   const seat = useGameStore((s) => s.seat);
   const logOpen = useLogOpen((s) => s.open);
+  const logWide = useLogOpen((s) => s.wide);
   const replaying = useReplaying();
   if (!view || (view.phase !== "playing" && !replaying)) return null;
 
@@ -858,16 +859,19 @@ export function ActionBar() {
   );
 
   // Phones: chat, mic and End turn sit in the gap between the two previews, sized for a thumb.
+  // From sm up the log follows `wide` (an upright tablet shows these tools too).
+  const smUp = typeof window !== "undefined" && window.matchMedia("(min-width: 640px)").matches;
+  const shown = smUp ? logWide : logOpen;
   const phoneTools = (
     <>
       <div className="flex items-center gap-2">
         <button
           type="button"
-          onClick={() => useLogOpen.setState({ open: !logOpen })}
+          onClick={() => (smUp ? setWideOpen(!logWide) : useLogOpen.setState({ open: !logOpen }))}
           className="flex size-10 shrink-0 items-center justify-center border border-amber-500/45 bg-black/80 text-base leading-none text-amber-100 active:border-amber-300"
-          aria-label={logOpen ? (replaying ? "Hide the log" : "Hide the log and chat") : (replaying ? "Show the log" : "Show the log and chat")}
+          aria-label={shown ? (replaying ? "Hide the log" : "Hide the log and chat") : (replaying ? "Show the log" : "Show the log and chat")}
         >
-          {logOpen ? "✕" : replaying ? "📜" : "💬"}
+          {shown ? "✕" : replaying ? "📜" : "💬"}
         </button>
         {!replaying && <VoiceButton className="pointer-events-auto !border-amber-500/45" />}
       </div>
@@ -922,7 +926,7 @@ export function ActionBar() {
       <span className="font-sans text-[11px] font-bold tracking-wide text-amber-200/85 dotr-text-shadow">
         Out of the duel · Spectating until it ends
       </span>
-      <div className="ml-auto flex shrink-0 items-center gap-1 max-sm:hidden">{headerTools}</div>
+      <div className="ml-auto flex shrink-0 items-center gap-1 stacked:hidden">{headerTools}</div>
     </>
   ) : (
     <>
@@ -953,7 +957,7 @@ export function ActionBar() {
           </button>
         );
       })}
-      <div className="ml-auto flex shrink-0 items-center gap-1 max-sm:hidden">
+      <div className="ml-auto flex shrink-0 items-center gap-1 stacked:hidden">
         {headerTools}
         {myTurn && (
           <button
@@ -1427,13 +1431,39 @@ export function PausedOverlay() {
   if (!paused) return null;
   return (
     <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/60 font-mono text-white">
-      <div className="text-center">
+      <div className="flex flex-col items-center text-center">
         <p className="text-4xl font-bold text-yellow-300">Paused</p>
         <p className="mt-1 text-xs text-white/60">{canPause ? "Tap the clock to play" : "The player has paused the duel"}</p>
+        <SurrenderButton className="mt-6" />
       </div>
     </div>
   );
 }
+
+/** Whether this screen may surrender: a seated player still in the duel. */
+export function useCanSurrender() {
+  const replaying = useReplaying();
+  const live = useGameStore((s) => s.seat >= 0 && !!s.view?.seats[s.seat]?.alive && s.view?.phase === "playing");
+  return live && !replaying;
+}
+
+/** Gives up the duel, after asking. Shown on the pause screen, and in the settings when the duel cannot be paused. */
+export function SurrenderButton({ className = "" }: { className?: string; }) {
+  const canSurrender = useCanSurrender();
+  if (!canSurrender) return null;
+  return (
+    <button
+      type="button"
+      className={`border border-red-500/60 bg-black/80 px-4 py-2 font-mono text-sm text-red-300 hover:border-red-400 hover:text-red-200 pointer-coarse:min-h-11 ${className}`}
+      onClick={() => {
+        if (confirm("Surrender this duel?")) session.send({ type: "concede" });
+      }}
+    >
+      ⚑ Surrender
+    </button>
+  );
+}
+
 
 export function GameOver({ onLeave }: { onLeave: () => void; }) {
   const view = useGameStore((s) => s.view);

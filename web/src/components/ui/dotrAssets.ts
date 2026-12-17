@@ -31,6 +31,12 @@ import statusEffectAUrl from "@/assets/ui/status-effect-a.png";
 import statusMoveUrl from "@/assets/ui/status-move.png";
 import typeIconsGridUrl from "@/assets/ui/type-icons-grid.png";
 import attrOrbsGridUrl from "@/assets/ui/attr-orbs-grid.png";
+import crestRoseRedUrl from "@/assets/ui/crest-rose-red.png";
+import crestRoseWhiteUrl from "@/assets/ui/crest-rose-white.png";
+import stoneBannerBlueUrl from "@/assets/ui/stone-banner-blue.webp";
+import stoneBannerGoldUrl from "@/assets/ui/stone-banner-gold.webp";
+import stoneBannerCrimsonUrl from "@/assets/ui/stone-banner-crimson.webp";
+import stoneBannerGreenUrl from "@/assets/ui/stone-banner-green.webp";
 
 export {
   crestEnemyUrl,
@@ -66,6 +72,12 @@ export {
   statusMoveUrl,
   typeIconsGridUrl,
   attrOrbsGridUrl,
+  crestRoseRedUrl,
+  crestRoseWhiteUrl,
+  stoneBannerBlueUrl,
+  stoneBannerGoldUrl,
+  stoneBannerCrimsonUrl,
+  stoneBannerGreenUrl,
 };
 
 /** Authentic Duelists of the Roses terrain display names (e.g. Sogen -> MEADOW). */

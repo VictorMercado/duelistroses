@@ -4,8 +4,8 @@ import { useStageStore } from "@/stores/stageStore";
 import { session } from "@/net/session";
 import { useReplaying } from "@/net/replay";
 import { useUIStore } from "@/stores/uiStore";
+import { reportInset, watchBox } from "@/stores/hudInsets";
 import { useSessionStore } from "@/stores/sessionStore";
-import TestTools from "@/components/ui/TestTools";
 import MusicToggle, { type MusicToggleAudioProps } from "@/components/ui/MusicToggle";
 import { ROSE_EMBLEMS, SEAT_COLORS } from "@/const";
 import { canWatchFrom, inspectLeader, pointGraveyard, watchFrom } from "@/game/interaction";
@@ -336,6 +336,13 @@ function SeatPanel({ s, side }: { s: SeatView; side: "left" | "right"; }) {
  * - Center: Ornate gold filigree [ 9 9 ] remaining-turns counter
  * - Right: Player sword-framed panel(s) with Teal Medallion Eye Crest
  */
+/** Reports where the seat panels' row ends, for the camera's fit (see useHudInsets). */
+let stopHudTop: (() => void) | null = null;
+function trackHudTop(el: HTMLDivElement | null) {
+  stopHudTop?.();
+  stopHudTop = el ? watchBox(el, (r) => reportInset("top", r.bottom)) : null;
+}
+
 export default function Hud({ audio }: { audio?: MusicToggleAudioProps; } = {}) {
   const view = useGameStore((s) => s.view);
   const room = useGameStore((s) => s.room);
@@ -419,8 +426,8 @@ export default function Hud({ audio }: { audio?: MusicToggleAudioProps; } = {}) 
       : `Round ${round}`;
 
   return (
-    /* Top padding keeps the music crown clear of the notch while mt on the side sword panels gives full headroom for the sword hilts */
-    <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex flex-col gap-1 pl-[max(1.4rem,env(safe-area-inset-left))] pr-[max(1.4rem,env(safe-area-inset-right))] pt-[calc(var(--hud-top)+0.25rem)] font-mono text-xs text-white sm:px-10 lg:px-16">
+    /* The safe-area padding keeps the HUD clear of the notch; mt on the panels and counter leaves headroom for the sword hilts */
+    <div className="hud-scale-top pointer-events-none absolute left-0 top-0 z-30 flex flex-col gap-1 pl-[max(1.4rem,env(safe-area-inset-left))] pr-[max(1.4rem,env(safe-area-inset-right))] pt-[max(0.25rem,env(safe-area-inset-top))] font-mono text-xs text-white sm:px-10 lg:px-16">
       {/* Latency, pinned to the screen's top-left corner */}
       <span
         className="pointer-events-auto absolute left-[max(0.25rem,env(safe-area-inset-left))] top-[calc(var(--hud-top)+0.125rem)] z-40 text-[10px] tabular-nums leading-none text-green-300"
@@ -428,83 +435,75 @@ export default function Hud({ audio }: { audio?: MusicToggleAudioProps; } = {}) 
       >
         {status === "open" ? (latency === null ? "…" : `${latency}ms`) : status}
       </span>
-      <div className="mx-auto flex w-full max-w-[90rem] items-start justify-between gap-3 sm:gap-8 lg:gap-12">
-        {/* Top-Left: ENEMY (offset down so sword hilts clear the top edge) */}
-        <div className={`pointer-events-auto mt-6 flex min-w-0 flex-col gap-6 sm:mt-8 lg:mt-10 flex-1 items-start`}>
-          <SeatRow seats={enemySide} side="left" />
-        </div>
+      <div ref={trackHudTop} className="mx-auto flex w-full max-w-[90rem] flex-col gap-1.5">
+        <div className="flex w-full items-start justify-between gap-3 sm:gap-8 lg:gap-12">
+          {/* Top-Left: ENEMY (offset down so sword hilts clear the top edge) */}
+          <div className={`pointer-events-auto mt-6 flex min-w-0 flex-col gap-6 sm:mt-8 lg:mt-10 flex-1 items-start`}>
+            <SeatRow seats={enemySide} side="left" />
+          </div>
 
-        {/* Top-Center: Ornate DotR Music Selector directly above the [ 9 9 ] Turn Counter */}
-        <div className="pointer-events-auto flex shrink-0 flex-col items-center gap-1.5 pt-1">
-          {audio && <MusicToggle {...audio} style="dotr" />}
-          {pausable ? (
-            <button
-              type="button"
-              onClick={() => session.pause(!paused)}
-              title={paused ? `Resume duel · ${turnTitle}` : `Pause duel · ${turnTitle}`}
-              aria-label={paused ? "Resume the duel" : "Pause the duel"}
-              aria-pressed={paused}
-              className="cursor-pointer transition-transform hover:brightness-110 active:scale-95"
-            >
-              {turnCounterBody}
-            </button>
-          ) : (
-            <div title={turnTitle}>{turnCounterBody}</div>
-          )}
+          {/* Top-Center: the [ 9 9 ] turn counter, level with the top of the panels */}
+          <div className="pointer-events-auto mt-6 flex shrink-0 flex-col items-center gap-1.5 sm:mt-8 lg:mt-10">
+            {pausable ? (
+              <button
+                type="button"
+                onClick={() => session.pause(!paused)}
+                title={paused ? `Resume duel · ${turnTitle}` : `Pause duel · ${turnTitle}`}
+                aria-label={paused ? "Resume the duel" : "Pause the duel"}
+                aria-pressed={paused}
+                className="cursor-pointer transition-transform hover:brightness-110 active:scale-95"
+              >
+                {turnCounterBody}
+              </button>
+            ) : (
+              <div title={turnTitle}>{turnCounterBody}</div>
+            )}
 
-          {/* Subtle timer & connection / surrender strip below the [99] crest */}
-          <div className="flex flex-wrap items-center justify-center gap-1.5 text-[10px]">
-            {offline && (
-              <button
-                type="button"
-                className="bg-amber-500 px-2 py-0.5 font-bold text-black hover:bg-amber-400"
-                onClick={() => session.reconnect()}
-              >
-                Reconnect
-              </button>
+            {(offline || (canEnd && view.phase === "playing")) && (
+              <div className="flex flex-wrap items-center justify-center gap-1.5 text-[10px]">
+                {offline && (
+                  <button
+                    type="button"
+                    className="bg-amber-500 px-2 py-0.5 font-bold text-black hover:bg-amber-400"
+                    onClick={() => session.reconnect()}
+                  >
+                    Reconnect
+                  </button>
+                )}
+                {canEnd && view.phase === "playing" && (
+                  <button
+                    type="button"
+                    className="border border-amber-600/40 bg-black/75 px-1.5 py-0.5 text-white/70 hover:text-red-400"
+                    title="Stop this duel between computer players and close the room"
+                    onClick={() => {
+                      if (confirm("End this duel for everyone watching?")) session.endBotsDuel();
+                    }}
+                  >
+                    ■ end
+                  </button>
+                )}
+              </div>
             )}
-            {canEnd && view.phase === "playing" && (
-              <button
-                type="button"
-                className="border border-amber-600/40 bg-black/75 px-1.5 py-0.5 text-white/70 hover:text-red-400"
-                title="Stop this duel between computer players and close the room"
-                onClick={() => {
-                  if (confirm("End this duel for everyone watching?")) session.endBotsDuel();
-                }}
-              >
-                ■ end
-              </button>
-            )}
-            {seat >= 0 && view.seats[seat]?.alive && view.phase === "playing" && (
-              <button
-                type="button"
-                className="border border-amber-600/40 bg-black/75 px-1.5 py-0.5 text-white/70 hover:border-red-400 hover:text-red-400"
-                title={`Surrender (room ${room.id})`}
-                onClick={() => {
-                  if (confirm("Surrender this duel?")) session.send({ type: "concede" });
-                }}
-              >
-                ⚑ surrender
-              </button>
-            )}
+          </div>
+
+          {/* Top-Right: PLAYER (offset down so sword hilts clear the top edge) */}
+          <div className={`pointer-events-auto mt-6 flex min-w-0 flex-col items-end gap-5 sm:mt-8 lg:mt-10 flex-1`}>
+            <SeatRow seats={playerSide} side="right" />
           </div>
         </div>
 
-        {/* Top-Right: PLAYER (offset down so sword hilts clear the top edge) */}
-        <div className={`pointer-events-auto mt-6 flex min-w-0 flex-col items-end gap-5 sm:mt-8 lg:mt-10 flex-1`}>
-          <SeatRow seats={playerSide} side="right" />
-          <div className="mt-2 flex items-center gap-1.5">
-            <TestTools inHud />
-            <button
-              type="button"
-              onClick={() => useUIStore.getState().setShowControlPanel(true)}
-              className="flex h-7 w-7 shrink-0 items-center justify-center border border-amber-500/40 bg-black/80 text-xs hover:border-amber-400 lg:hidden"
-              title="Settings"
-              aria-label="Settings"
-            >
-              ⚙️
-            </button>
-          </div>
+        {/* Under the panels: the music control centered on its own row, settings at the right */}
+        <div className="relative flex min-h-9 w-full items-center justify-center">
+          {audio && <div className="pointer-events-auto"><MusicToggle {...audio} style="dotr" /></div>}
+          <button
+            type="button"
+            onClick={() => useUIStore.getState().setShowControlPanel(true)}
+            className="pointer-events-auto absolute right-0 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center border border-amber-500/40 bg-black/80 text-sm hover:border-amber-400 lg:hidden"
+            title="Settings"
+            aria-label="Settings"
+          >
+            ⚙️
+          </button>
         </div>
       </div>
     </div>

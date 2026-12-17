@@ -553,10 +553,15 @@ func (g *Game) MoveTargets(c *Card) map[Pos]Pos {
 	return out
 }
 
-// castsOnMove is a spell that is cast by moving it (face up, or flipped as
-// it moves), as opposed to a power-up, whose use is moving onto a monster.
+// castsOnMove is a spell or ritual that is cast by moving it (face up, or
+// flipped as it moves), as opposed to a power-up, whose use is moving onto a
+// monster. Rituals follow the same rule as spells: a face-up ritual that
+// moves is performed where it lands.
 func castsOnMove(c *Card) bool {
-	return c.Def.Kind == KindSpell && !(c.Def.Effect != nil && (powerUpCard(c.Def) || c.Def.Effect.Op == "morph"))
+	if c.Def.Kind != KindSpell && c.Def.Kind != KindRitual {
+		return false
+	}
+	return !(c.Def.Effect != nil && (powerUpCard(c.Def) || c.Def.Effect.Op == "morph"))
 }
 
 func (g *Game) actMove(s *Seat, a Action) error {
@@ -627,7 +632,7 @@ func (g *Game) actMove(s *Seat, a Action) error {
 	switch {
 	case occ == nil:
 		g.step(c, target)
-		if castOnLanding && c.OnBoard && c.Def.Kind == KindSpell {
+		if castOnLanding && c.OnBoard {
 			g.reveal(c) // nothing to do if it was face up already
 			g.activate(c)
 		}
@@ -886,7 +891,7 @@ func (g *Game) eatCard(c, occ *Card, castOnLanding bool) {
 	g.place(c, target)
 	g.emit(Event{Type: "move", Seat: c.Owner, CardID: c.ID, X: target.X, Y: target.Y})
 	g.enterTile(c)
-	if castOnLanding && c.OnBoard && c.Def.Kind == KindSpell {
+	if castOnLanding && c.OnBoard {
 		g.reveal(c)
 		// The card it ate may have been all it could be cast on: it then
 		// stays face up where it landed.

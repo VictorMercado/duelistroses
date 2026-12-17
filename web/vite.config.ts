@@ -54,8 +54,11 @@ export default defineConfig({
       },
       registerType: 'autoUpdate',
       workbox: {
-        // Never answer API or websocket routes from the app shell.
-        navigateFallbackDenylist: [/^\/api\//, /^\/ws\//, /^\/assets\//, /^\/grafana\//, /^\/\.well-known\//],
+        // Precache bundled UI sprites (app/*.png, app/*.webp) alongside the JS/CSS shell so
+        // DotR frames and stone banners load immediately without flicker on prod.
+        globPatterns: ['**/*.{js,css,html}', 'app/*.{png,webp,svg}'],
+        // Never answer API, websocket, or static asset routes from the app shell.
+        navigateFallbackDenylist: [/^\/api\//, /^\/ws\//, /^\/assets\//, /^\/app\//, /^\/grafana\//, /^\/\.well-known\//],
         // The main bundle is past workbox's 2 MiB default; over the limit the
         // build fails and the offline shell would miss it.
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,

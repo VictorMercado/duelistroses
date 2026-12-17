@@ -97,6 +97,13 @@ func TestPause(t *testing.T) {
 		t.Fatalf("the clock resumed with %v, want about %v", got, left)
 	}
 
+	// Surrendering from the pause screen goes through, and ends the pause.
+	on(room, func() { room.pause(player, true, 4) })
+	on(room, func() { room.act(player.seat, engine.Action{Type: engine.ActConcede}, player, 5) })
+	if room.paused || room.game.Phase != engine.PhaseFinished || !room.game.Seats[player.seat].Conceded {
+		t.Fatalf("surrender while paused: paused %v, phase %v", room.paused, room.game.Phase)
+	}
+
 	// With another person at the table, nobody may.
 	two, err := hub.Create("", Options{Mode: "1v1", Seats: []SeatSpec{{Kind: KindHuman}, {Kind: KindHuman}}, TurnSeconds: 60}, library.StarterDecks())
 	if err != nil {

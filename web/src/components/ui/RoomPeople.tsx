@@ -6,8 +6,9 @@ import { session } from "@/net/session";
 import { ClankerConfig } from "./Clanker";
 import { clankerLabel, clankerSeat } from "@/game/clanker";
 import { useSessionStore } from "@/stores/sessionStore";
+import { DotrPanel } from "./DotrKit";
 
-const item = "flex w-full items-center justify-between gap-2 border border-white/15 px-2.5 py-1.5 text-left text-xs hover:border-white/50 disabled:opacity-40 pointer-coarse:min-h-11";
+const item = "flex w-full items-center justify-between gap-2 border border-amber-500/30 bg-black/45 px-2.5 py-1.5 text-left text-xs text-amber-50 hover:border-amber-300/75 disabled:opacity-40 pointer-coarse:min-h-11";
 
 /**
  * Everyone in the room, beside the lobby: the players in their seats (the
@@ -26,8 +27,13 @@ export default function RoomPeople({ room, models, llm, defaultModel }: { room: 
   const toggle = (key: string) => setOpen((old) => (old === key ? null : key));
 
   return (
-    <aside className="flex flex-col gap-3 border border-white/15 bg-black/75 p-4 text-sm backdrop-blur lg:sticky lg:top-4 lg:w-72 lg:shrink-0" aria-label="People in this room">
-      <p className="font-bold text-yellow-200">In this room · {people.length + bots.length}</p>
+    <DotrPanel as="aside" crown="arch" borderPx={12} className="flex flex-col gap-3 p-4 text-sm lg:sticky lg:top-4 lg:w-72 lg:shrink-0" aria-label="People in this room">
+      <div>
+        <p className="font-['UtopiaStd',Georgia,serif] text-base font-bold uppercase tracking-[0.08em] dotr-gold-digits">
+          In This Room · {people.length + bots.length}
+        </p>
+        <div className="mt-1.5 dotr-gold-rule" />
+      </div>
 
       <Group title="Players">
         {players.length + bots.length === 0 && <p className="text-xs text-white/40">Nobody has sat down yet.</p>}
@@ -56,14 +62,14 @@ export default function RoomPeople({ room, models, llm, defaultModel }: { room: 
           <PersonRow key={p.cid} person={p} me={p.userId === userId} host={host} room={room} open={open === `cid:${p.cid}`} onGear={() => toggle(`cid:${p.cid}`)} onDone={() => setOpen(null)} />
         ))}
       </Group>
-    </aside>
+    </DotrPanel>
   );
 }
 
 function Group({ title, children }: { title: string; children: ReactNode; }) {
   return (
     <div className="flex flex-col gap-1">
-      <p className="text-[11px] uppercase tracking-wider text-white/50">{title}</p>
+      <p className="font-['UtopiaStd',Georgia,serif] text-[11px] font-bold uppercase tracking-[0.1em] text-amber-200/70">{title}</p>
       {children}
     </div>
   );
@@ -74,12 +80,12 @@ function Row({ color, name, badges, note, gear, open, children }: {
   gear?: () => void; open?: boolean; children?: ReactNode;
 }) {
   return (
-    <div className="border-t border-white/10 py-1">
+    <div className="border-t border-amber-500/20 py-1">
       <div className="flex min-h-9 items-center gap-2">
-        <span className="size-2 shrink-0" style={{ background: color ?? "#d0d7de" }} aria-hidden />
+        <span className="size-2 shrink-0 rotate-45" style={{ background: color ?? "#d0d7de" }} aria-hidden />
         <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-1 truncate">{name}{badges}</span>
-          {note && <span className="block truncate text-[10px] text-white/40">{note}</span>}
+          <span className="flex items-center gap-1 truncate text-amber-50">{name}{badges}</span>
+          {note && <span className="block truncate text-[10px] text-amber-100/50">{note}</span>}
         </span>
         {gear && (
           <button
@@ -87,9 +93,9 @@ function Row({ color, name, badges, note, gear, open, children }: {
             aria-expanded={open}
             aria-label={`Settings for ${typeof name === "string" ? name : "this person"}`}
             title="Settings"
-            className={`flex size-8 shrink-0 items-center justify-center border pointer-coarse:size-10 ${open ? "border-yellow-400 bg-yellow-900/30" : "border-white/20 hover:border-white/60"}`}
+            className={`flex size-8 shrink-0 items-center justify-center border pointer-coarse:size-10 ${open ? "dotr-bevel-crimson border-amber-300" : "dotr-plaque-btn"}`}
           >
-            ⚙️
+            ⚙
           </button>
         )}
       </div>

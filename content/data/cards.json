@@ -738,6 +738,13 @@
    "toon"
   ],
   "implemented": true,
+  "abilities": [
+   {
+    "op": "spellbindFoe",
+    "on": "battleFlip",
+    "turns": 1
+   }
+  ],
   "image": "cards/041.png",
   "mask": "cards/041_Mask.png"
  },

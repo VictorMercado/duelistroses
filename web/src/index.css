@@ -33,6 +33,36 @@
 @media (pointer: coarse) { :root { --menu-top: calc(var(--hud-top) + 3.25rem); } }
 @media (min-width: 1024px) { :root { --menu-top: calc(var(--hud-top) + 3rem); } }
 
+/*
+ * How big the duel HUD (seat panels on top, inspector below) is drawn. Phones
+ * use the compact layout at full size; tablets, fold-outs and touch screens
+ * on their side shrink it so the board keeps the room. See .hud-scale-*.
+ */
+:root { --hud-scale: 1; }
+@media (min-width: 640px) and (max-width: 1023.98px) { :root { --hud-scale: 0.8; } }
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 768px) { :root { --hud-scale: 0.66; } }
+
+/* Laid out at 1/scale of the screen's width, then scaled down to fill it exactly. */
+.hud-scale-top,
+.hud-scale-bottom {
+  width: calc(100% / var(--hud-scale));
+  transform: scale(var(--hud-scale));
+}
+.hud-scale-top { transform-origin: top left; }
+.hud-scale-bottom { transform-origin: bottom left; }
+
+/*
+ * The bottom inspector's two layouts. stacked: the card and terrain previews
+ * on top, the inspector across the full width under them (phones, and tablets
+ * or fold-outs held upright). spread: previews either side of the inspector.
+ */
+@custom-variant stacked {
+  @media (max-width: 639.98px) or ((max-width: 1023.98px) and (orientation: portrait)) { @slot; }
+}
+@custom-variant spread {
+  @media (min-width: 1024px) or ((min-width: 640px) and (orientation: landscape)) { @slot; }
+}
+
 /* Height of the action bar at the bottom of a duel; panels that sit above it use it. */
 :root { --bar-h: 4rem; }
 @media (pointer: coarse) { :root { --bar-h: 4.25rem; } }
@@ -137,6 +167,95 @@ input, textarea, select, [contenteditable] {
     inset 1px 1px 0 rgba(0, 0, 0, 0.95),
     1px 1px 0 rgba(255, 224, 140, 0.28),
     0 1px 3px rgba(0, 0, 0, 0.8);
+}
+
+/* Duelists of the Roses Start Menu & Lobby theme */
+.dotr-menu-surface {
+  background:
+    radial-gradient(120% 90% at 50% 0%, rgba(122, 24, 16, 0.42) 0%, transparent 65%),
+    linear-gradient(180deg, rgba(38, 8, 6, 0.92) 0%, rgba(56, 12, 9, 0.93) 48%, rgba(26, 6, 5, 0.95) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 214, 150, 0.18),
+    inset 0 -3px 8px rgba(0, 0, 0, 0.78),
+    0 10px 28px rgba(0, 0, 0, 0.82);
+}
+
+.dotr-subpanel {
+  background: linear-gradient(180deg, rgba(24, 5, 4, 0.78) 0%, rgba(16, 4, 3, 0.84) 100%);
+  border: 1px solid rgba(196, 156, 72, 0.42);
+  box-shadow:
+    inset 1px 1px 3px rgba(0, 0, 0, 0.85),
+    0 1px 0 rgba(255, 220, 145, 0.12);
+}
+
+.dotr-input {
+  background: linear-gradient(180deg, #120403 0%, #210705 100%);
+  border: 1.5px solid rgba(190, 150, 64, 0.65);
+  box-shadow:
+    inset 1.5px 1.5px 3px rgba(0, 0, 0, 0.92),
+    0 1px 0 rgba(255, 224, 140, 0.18);
+  color: #fff8e7;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.dotr-input::placeholder {
+  color: rgba(238, 214, 175, 0.42);
+}
+.dotr-input:focus {
+  border-color: #f3d579;
+  box-shadow:
+    inset 1.5px 1.5px 3px rgba(0, 0, 0, 0.92),
+    0 0 0 1px rgba(243, 213, 121, 0.35),
+    0 0 12px rgba(243, 195, 78, 0.25);
+}
+.dotr-input option,
+.dotr-input optgroup {
+  background-color: #1a0605;
+  color: #fff8e7;
+}
+
+.dotr-plaque-btn {
+  background: linear-gradient(180deg, #55110c 0%, #3a0906 55%, #270503 100%);
+  border: 1.5px solid rgba(196, 156, 72, 0.72);
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 196, 148, 0.28),
+    inset -1px -1.5px 0 rgba(10, 2, 1, 0.92),
+    0 2px 4px rgba(0, 0, 0, 0.7);
+  color: #f9ebc8;
+  text-shadow: 1px 1px 0 #000, 0 1px 3px rgba(0, 0, 0, 0.85);
+  transition: filter 120ms ease, border-color 120ms ease, transform 80ms ease;
+}
+.dotr-plaque-btn:hover:not(:disabled) {
+  border-color: #f5da85;
+  filter: brightness(1.16);
+}
+.dotr-plaque-btn:active:not(:disabled) {
+  transform: translateY(1px);
+  filter: brightness(0.95);
+}
+
+.dotr-stone-label {
+  font-family: "UtopiaStd", Georgia, "Times New Roman", serif;
+  letter-spacing: 0.08em;
+  text-shadow:
+    1px 1px 0 #000,
+    -1px -1px 0 #000,
+    1px -1px 0 #000,
+    -1px 1px 0 #000,
+    0 2px 4px rgba(0, 0, 0, 0.98);
+}
+
+.dotr-stone-sub {
+  text-shadow:
+    1px 1px 0 rgba(0, 0, 0, 0.98),
+    -1px -1px 0 rgba(0, 0, 0, 0.92),
+    1px -1px 0 rgba(0, 0, 0, 0.92),
+    -1px 1px 0 rgba(0, 0, 0, 0.92),
+    0 1.5px 3px #000;
+}
+
+.dotr-gold-rule {
+  height: 1px;
+  background: linear-gradient(90deg, transparent 0%, rgba(218, 177, 86, 0.7) 20%, rgba(255, 232, 158, 0.95) 50%, rgba(218, 177, 86, 0.7) 80%, transparent 100%);
 }
 
 @keyframes dotr-tile-spin {

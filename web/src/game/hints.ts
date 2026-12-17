@@ -1,3 +1,4 @@
+import { reportInset, watchBox } from "@/stores/hudInsets";
 import { TERRAINS } from '@/const';
 import type { Mode } from '@/game/interaction';
 import type { InputAction } from '@/input/actions';
@@ -56,14 +57,26 @@ export function buttonColor(action: Hint[0], text: string): string {
  * to the bar's real height: it grows a row when the strength chip shows. Off
  * the bar, the stylesheet's default applies again.
  */
-let barObserver: ResizeObserver | null = null;
+let stopBar: (() => void) | null = null;
 export function trackBarHeight(el: HTMLDivElement | null) {
-  barObserver?.disconnect();
-  barObserver = null;
+  stopBar?.();
+  stopBar = null;
   const root = document.documentElement.style;
   if (!el) { root.removeProperty("--bar-h"); return; }
-  barObserver = new ResizeObserver(() => root.setProperty("--bar-h", `${el.offsetHeight}px`));
-  barObserver.observe(el);
+  // Measured as drawn: the bar may be scaled down (--hud-scale).
+  stopBar = watchBox(el, (r) => root.setProperty("--bar-h", `${r.height}px`));
+}
+
+/**
+ * The inspector's bar: --bar-h as above, and where its top sits for the
+ * camera's fit. Its last value stays while the hand's bar stands in for it,
+ * so opening the hand does not move the board.
+ */
+let stopInspector: (() => void) | null = null;
+export function trackInspector(el: HTMLDivElement | null) {
+  trackBarHeight(el);
+  stopInspector?.();
+  stopInspector = el ? watchBox(el, (r) => reportInset("bottom", window.innerHeight - r.top)) : null;
 }
 
 

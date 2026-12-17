@@ -1,10 +1,18 @@
-import type { CSSProperties, ReactNode } from "react";
+import type { ButtonHTMLAttributes, CSSProperties, HTMLAttributes, ReactNode } from "react";
 import { ASSET_URL } from "@/const";
 import {
   attrOrbsGridUrl,
+  crestArchMdUrl,
   crestEnemyUrl,
   crestPlayerUrl,
+  crestRoseRedUrl,
+  crestRoseWhiteUrl,
+  crestStuddedWideUrl,
   ornateFrameUrl,
+  stoneBannerBlueUrl,
+  stoneBannerCrimsonUrl,
+  stoneBannerGoldUrl,
+  stoneBannerGreenUrl,
   swordLeftUrl,
   swordMidUrl,
   swordRightUrl,
@@ -325,5 +333,112 @@ export function SpinningTerrainTile({
         />
       </div>
     </div>
+  );
+}
+
+const STONE_BANNER_URLS = {
+  blue: stoneBannerBlueUrl,
+  gold: stoneBannerGoldUrl,
+  crimson: stoneBannerCrimsonUrl,
+  green: stoneBannerGreenUrl,
+} as const;
+
+/**
+ * Authentic PS2 Duelists of the Roses crenellated castle-stone banner button
+ * (from gameMenu.png: NEW GAME slate-blue, CONTINUE golden-ochre,
+ * CUSTOM DUEL crimson-rose, TRADE emerald-sage), 9-sliced so the battlements
+ * stay crisp and undistorted at any button size.
+ */
+export function DotrStoneButton({
+  tone = "gold",
+  compact = false,
+  className = "",
+  children,
+  style,
+  ...rest
+}: ButtonHTMLAttributes<HTMLButtonElement> & {
+  tone?: keyof typeof STONE_BANNER_URLS;
+  compact?: boolean;
+}) {
+  const bannerStyle: CSSProperties = {
+    borderStyle: "solid",
+    borderWidth: compact ? "7px 10px" : "10px 13px",
+    borderImageSource: `url(${STONE_BANNER_URLS[tone]})`,
+    borderImageSlice: "30 34 30 34 fill",
+    borderImageRepeat: "round",
+    ...style,
+  };
+  const overlayClass =
+    tone === "gold"
+      ? "bg-[linear-gradient(180deg,rgba(14,9,2,0.56)_0%,rgba(14,9,2,0.68)_50%,rgba(14,9,2,0.56)_100%)]"
+      : "bg-[linear-gradient(180deg,rgba(0,0,0,0.22)_0%,rgba(0,0,0,0.38)_50%,rgba(0,0,0,0.22)_100%)]";
+  return (
+    <button
+      {...rest}
+      style={bannerStyle}
+      className={`relative select-none bg-transparent text-white drop-shadow-[0_3px_5px_rgba(0,0,0,0.85)] transition-[filter,transform,opacity] hover:brightness-115 active:translate-y-[1px] active:brightness-95 disabled:pointer-events-none disabled:opacity-45 disabled:saturate-50 pointer-coarse:min-h-11 [&>*]:relative [&>*]:z-10 ${
+        compact ? "px-3 py-1" : "px-3.5 py-1.5"
+      } ${className}`}
+    >
+      <span aria-hidden className={`pointer-events-none !absolute inset-0 !z-0 ${overlayClass}`} />
+      {children}
+    </button>
+  );
+}
+
+/**
+ * Ornate gold-framed Duelists of the Roses war-room menu panel,
+ * optionally crowned at top-center with a studded gold crest.
+ */
+export function DotrPanel({
+  crown,
+  borderPx = 12,
+  className = "",
+  children,
+  ...rest
+}: HTMLAttributes<HTMLElement> & {
+  as?: "section" | "div" | "aside";
+  crown?: "wide" | "arch";
+  borderPx?: number;
+}) {
+  const { as: Tag = "div", ...htmlProps } = rest;
+  const crownSrc = crown === "wide" ? crestStuddedWideUrl : crown === "arch" ? crestArchMdUrl : null;
+  return (
+    <Tag
+      {...htmlProps}
+      className={`relative dotr-menu-surface ${className}`}
+    >
+      <OrnateGoldFrame borderPx={borderPx} />
+      {crownSrc && (
+        <img
+          src={crownSrc}
+          alt=""
+          aria-hidden
+          draggable={false}
+          className="pointer-events-none absolute left-1/2 top-0 z-30 h-3.5 w-auto max-w-[68%] -translate-x-1/2 -translate-y-[58%] select-none drop-shadow-[0_2px_3px_rgba(0,0,0,0.9)] sm:h-4"
+        />
+      )}
+      {children}
+    </Tag>
+  );
+}
+
+/** Lancastrian Red Rose Shield or Yorkist White Rose Medallion in a gold-rimmed slot. */
+export function DotrRoseCrest({
+  team,
+  className = "size-7",
+}: {
+  team: 0 | 1;
+  className?: string;
+}) {
+  return (
+    <span className={`inline-flex shrink-0 overflow-hidden dotr-icon-slot ${className}`}>
+      <img
+        src={team === 0 ? crestRoseRedUrl : crestRoseWhiteUrl}
+        alt={team === 0 ? "Red Rose crest" : "White Rose crest"}
+        draggable={false}
+        className="size-full object-cover"
+      />
+    </span>
   );
 }

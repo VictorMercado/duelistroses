@@ -9,7 +9,11 @@ import { DEFAULT_KEYBINDINGS } from "@/const";
 import type { KeyBindings } from "@/types";
 import { BecomeDisplayButton } from "@/components/ui/ArenaDisplay";
 import { useMayDisplay } from "@/game/arenaDisplay";
-import { AdminRevealSection } from "@/components/ui/GameOverlays";
+import { AdminRevealSection, SurrenderButton, useCanSurrender } from "@/components/ui/GameOverlays";
+import TestTools from "@/components/ui/TestTools";
+import { selectCanPause } from "@/stores/gameStore";
+import { useSessionStore } from "@/stores/sessionStore";
+import { useReplaying } from "@/net/replay";
 
 type ControlPanelProps = MusicControls & {
   controlsRef: React.RefObject<any>;
@@ -164,6 +168,7 @@ export default function ControlPanel({
         </div>
       </div>}
 
+      {!page && <DuelSettingsSection />}
       {!page && <AdminRevealSection />}
 
       {/* Toggles */}
@@ -399,6 +404,32 @@ export default function ControlPanel({
       <div className="p-3 border-t border-white/10 bg-black/40 text-center shrink-0">
         <p className="text-[10px] text-gray-600 uppercase tracking-widest">Duelist City</p>
       </div>
+    </div>
+  );
+}
+
+/**
+ * The duel's own section of the settings panel: the administrator's test
+ * tools (phones and tablets; desktops keep their floating panel), and
+ * surrender when the duel has no pause screen to offer it on.
+ */
+function DuelSettingsSection() {
+  const user = useSessionStore((s) => s.user);
+  const replaying = useReplaying();
+  const canPause = useGameStore((s) => selectCanPause(s, user));
+  const canSurrender = useCanSurrender();
+  const tools = useGameStore((s) => !!s.tools && (!!s.sandbox || s.view?.phase === "playing")) && !replaying;
+  const surrender = canSurrender && !canPause;
+  if (!tools && !surrender) return null;
+  return (
+    <div className={`flex flex-wrap items-center gap-2 border border-white/5 bg-gray-900/30 p-3 font-mono ${surrender ? "" : "lg:hidden"}`}>
+      {tools && (
+        // Opening the tools closes the settings, so the sheet has the screen.
+        <span className="lg:hidden" onClickCapture={() => useUIStore.getState().setShowControlPanel(false)}>
+          <TestTools inHud />
+        </span>
+      )}
+      {surrender && <SurrenderButton />}
     </div>
   );
 }

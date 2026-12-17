@@ -84,3 +84,44 @@ func TestCheckCardValidatesRituals(t *testing.T) {
 		t.Fatalf("a valid ritual: %v %v", problems, warnings)
 	}
 }
+
+// A face-up ritual follows the spell rule: moving it performs it where it
+// lands, and it stays face up on the way. One that cannot be performed does
+// not move.
+func TestFaceUpRitualPerformsWhereItMoves(t *testing.T) {
+	g := duel(t)
+	put(g, 2, 0, -1, -1, false) // Drake
+	put(g, 1, 0, 0, -1, false)  // Grunt (warrior)
+	put(g, 1, 0, 1, -1, false)  // Grunt (weak)
+	rite := put(g, 41, 0, 2, -2, false)
+
+	if !castsOnMove(rite) {
+		t.Fatal("a ritual is cast by moving it, like a spell")
+	}
+	must(t, g, 0, Action{Type: ActMove, CardID: rite.ID, X: 2, Y: -1})
+
+	if rite.OnBoard {
+		t.Fatal("the moved ritual should have been performed")
+	}
+	if m := g.Board[Pos{2, -1}]; m == nil || m.Def.Num != 40 || m.FaceDown {
+		t.Fatalf("the ritual monster should appear where the ritual landed: %+v", m)
+	}
+}
+
+func TestFaceUpRitualWithoutSacrificesStaysPut(t *testing.T) {
+	g := duel(t)
+	put(g, 2, 0, -1, -1, false) // Drake only
+	rite := put(g, 41, 0, 2, -2, false)
+
+	if err := g.Apply(0, Action{Type: ActMove, CardID: rite.ID, X: 2, Y: -1}); err == nil {
+		t.Fatal("a face-up ritual that cannot be performed should not move")
+	}
+	if !rite.OnBoard || rite.FaceDown || rite.Pos != (Pos{2, -2}) {
+		t.Fatalf("a refused move changes nothing: %+v", rite)
+	}
+	for _, a := range g.LegalActions(0) {
+		if a.Type == ActMove && a.CardID == rite.ID {
+			t.Fatal("a face-up ritual that cannot be performed is not offered a move")
+		}
+	}
+}

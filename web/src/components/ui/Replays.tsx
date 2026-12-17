@@ -4,7 +4,8 @@ import { listReplays, type ReplayMeta } from "@/net/api";
 import { closeReplay, describe, restoreSandboxHere, seek, setPlaying, setSpeed, SPEEDS, step, stepTurn, togglePeek, useReplayStore, watchReplay } from "@/net/replay";
 
 const ghost = " border border-white/25 px-3 py-2 text-sm hover:border-white active:border-yellow-400 disabled:opacity-40 pointer-coarse:min-h-11";
-const TEAM_TONES = ["text-rose-300", "text-sky-200"];
+const watchBtn = "dotr-plaque-btn px-3 py-1.5 font-['UtopiaStd',Georgia,serif] text-xs font-bold uppercase tracking-wider disabled:opacity-40 pointer-coarse:min-h-10";
+const TEAM_TONES = ["text-rose-300 font-semibold", "text-sky-200 font-semibold"];
 
 function ago(iso: string) {
   const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
@@ -25,20 +26,20 @@ export function ReplayList({ user, limit = 10 }: { user?: string; limit?: number
   }, [user]);
 
   if (error) return <p className="text-xs text-rose-300">{error}</p>;
-  if (!list) return <p className="text-xs text-white/40">Loading…</p>;
-  if (!list.length) return <p className="text-sm text-white/50">No recorded duels yet.</p>;
+  if (!list) return <p className="text-xs text-amber-100/45">Loading…</p>;
+  if (!list.length) return <p className="text-sm text-amber-100/55">No recorded duels yet.</p>;
   return (
     <ul>
       {list.slice(0, limit).map((r) => {
         const teams = [0, 1].map((team) => r.players.filter((p) => p.team === team).map((p) => p.name).join(" & "));
         const result = !r.finished ? "unfinished" : r.winnerTeam < 0 ? "draw" : `${teams[r.winnerTeam]} won`;
         return (
-          <li key={r.id} className="flex items-center justify-between gap-2 border-t border-white/10 py-2 text-sm">
+          <li key={r.id} className="flex items-center justify-between gap-2 border-t border-amber-500/20 py-2 text-sm">
             <span className="min-w-0">
-              <span className={TEAM_TONES[0]}>{teams[0]}</span> <span className="text-white/40">vs</span> <span className={TEAM_TONES[1]}>{teams[1]}</span>
-              <span className="block text-[11px] text-white/40">{r.mode} · {r.map || "generated map"} · {r.turns} turns · {result} · {ago(r.ended)}</span>
+              <span className={TEAM_TONES[0]}>{teams[0]}</span> <span className="font-['UtopiaStd',Georgia,serif] text-xs italic text-amber-200/55">vs</span> <span className={TEAM_TONES[1]}>{teams[1]}</span>
+              <span className="block text-[11px] text-amber-100/50">{r.mode} · {r.map || "generated map"} · {r.turns} turns · {result} · {ago(r.ended)}</span>
             </span>
-            <button className={`${ghost} shrink-0`} onClick={() => watchReplay(r.id)}>▶ Watch</button>
+            <button className={`${watchBtn} shrink-0`} onClick={() => watchReplay(r.id)}>▶ Watch</button>
           </li>
         );
       })}

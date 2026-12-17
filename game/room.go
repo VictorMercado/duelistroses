@@ -1153,6 +1153,16 @@ func (r *Room) act(seat int, a engine.Action, from *Client, ack int) {
 		}
 		return
 	}
+	// Surrendering is offered on the pause screen: it ends the pause rather
+	// than waiting on it, and the clock picks up where it stopped.
+	resumed := false
+	if r.paused && a.Type == engine.ActConcede {
+		r.paused, resumed = false, true
+		if !r.turnClockEnds.IsZero() && r.turnClockTurn == r.game.TurnCount {
+			r.turnClockEnds = time.Now().Add(r.pausedClock)
+		}
+		r.pausedClock = 0
+	}
 	if r.paused {
 		if from != nil {
 			from.send(r.encode(Outgoing{T: "error", ID: ack, Message: "The duel is paused"}))
@@ -1166,6 +1176,12 @@ func (r *Room) act(seat int, a engine.Action, from *Client, ack int) {
 	if err := r.game.Apply(seat, a); err != nil {
 		if from != nil {
 			from.send(r.encode(Outgoing{T: "error", ID: ack, Message: err.Error()}))
+		}
+		if resumed {
+			r.epoch++
+			r.schedule()
+			r.refreshInfo()
+			r.broadcastRoom()
 		}
 		return
 	}
@@ -1181,6 +1197,9 @@ func (r *Room) act(seat int, a engine.Action, from *Client, ack int) {
 		r.broadcastRoom()
 		r.saveReplay()
 		r.record()
+	} else if resumed {
+		r.refreshInfo()
+		r.broadcastRoom()
 	}
 }
 
