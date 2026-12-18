@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { animNow } from "@/game/pace";
 import CardFace from "./CardFace";
-import { ASSET_URL, ROSE_EMBLEMS, SEAT_COLORS } from "@/const";
+import { ASSET_URL, SEAT_COLORS } from "@/const";
+import { ROSE_EMBLEM, useSeatRose } from "@/game/rose";
 import { cardArt, catalogCard } from "@/game/catalog";
 import { HURT_LEAD, TEAR_AT, hearBlow, hearDestroyed } from "@/game/destruction";
 import { finishBattle, inflictBattleDamage, useStageStore, type BattleAnnouncement, type BattleFighter } from "@/stores/stageStore";
@@ -241,9 +242,10 @@ function TearCanvas({ num, seed, tearTimeRef }: { num: number; seed: number; tea
 /** A deck leader as it stands on the board: its team's rose, framed in its seat's colour, with its card's artwork in the middle. */
 function LeaderRose({ fighter, color }: { fighter: BattleFighter; color: string; }) {
   const art = catalogCard(fighter.num) ? cardArt(fighter.num).art : null;
+  const rose = useSeatRose(fighter.seat);
   return (
     <div className="relative aspect-square w-full border-[6px]" style={{ borderColor: color, backgroundColor: `${color}40` }}>
-      <img src={ROSE_EMBLEMS[(fighter.team ?? 0) % 2]} alt="" className="absolute inset-0 size-full object-contain" draggable={false} />
+      <img src={ROSE_EMBLEM[rose]} alt="" className="absolute inset-0 size-full object-contain" draggable={false} />
       {art && (
         <div className="absolute left-1/2 top-1/2 h-[57%] w-[53%] -translate-x-1/2 -translate-y-1/2 bg-[#120c08] p-[2%]">
           <img src={art} alt="" className="size-full object-cover" draggable={false} />

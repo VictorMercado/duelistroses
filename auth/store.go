@@ -43,17 +43,17 @@ func newSQLStore(database *sql.DB, legacy string) (*sqlStore, error) {
 func insertAccount(x interface {
 	Exec(string, ...any) (sql.Result, error)
 }, a account) error {
-	_, err := x.Exec(`INSERT INTO accounts (id, name, name_key, hash, admin, created) VALUES (?, ?, ?, ?, ?, ?)`,
-		a.ID, a.Name, strings.ToLower(a.Name), a.Hash, db.Bool(a.Admin), db.Time(a.Created))
+	_, err := x.Exec(`INSERT INTO accounts (id, name, name_key, hash, admin, rose, created) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		a.ID, a.Name, strings.ToLower(a.Name), a.Hash, db.Bool(a.Admin), a.Rose, db.Time(a.Created))
 	return err
 }
 
-const accountColumns = `id, name, hash, admin, created`
+const accountColumns = `id, name, hash, admin, rose, created`
 
 func scanAccount(row interface{ Scan(...any) error }) (account, error) {
 	var a account
 	var created string
-	err := row.Scan(&a.ID, &a.Name, &a.Hash, &a.Admin, &created)
+	err := row.Scan(&a.ID, &a.Name, &a.Hash, &a.Admin, &a.Rose, &created)
 	a.Created = db.ParseTime(created)
 	return a, err
 }
@@ -110,7 +110,7 @@ func (s *sqlStore) Update(id string, change func(*account)) (account, error) {
 	before := a
 	change(&a)
 	a.ID, a.Name = before.ID, before.Name // never renamed here
-	if _, err := tx.Exec(`UPDATE accounts SET hash = ?, admin = ?, created = ? WHERE id = ?`, a.Hash, db.Bool(a.Admin), db.Time(a.Created), a.ID); err != nil {
+	if _, err := tx.Exec(`UPDATE accounts SET hash = ?, admin = ?, rose = ?, created = ? WHERE id = ?`, a.Hash, db.Bool(a.Admin), a.Rose, db.Time(a.Created), a.ID); err != nil {
 		return account{}, err
 	}
 	return a, tx.Commit()

@@ -10,13 +10,12 @@
    0,
    1,
    1,
-   2,
-   2,
-   2,
+   1,
    6,
    6,
-   10,
-   10,
+   16,
+   16,
+   16,
    79,
    79,
    533,
@@ -42,6 +41,7 @@
    827,
    827,
    837,
+   837,
    900,
    900,
    900
@@ -49,7 +49,7 @@
   "fusions": [
    538
   ],
-  "deckCost": 1957
+  "deckCost": 1806
  },
  {
   "id": "bot-iron-shogunate",
@@ -107,6 +107,7 @@
   "leaderNum": 403,
   "description": "Insect leader unlocks Arsenal Bug (+1500 to all Insects + Forest) alongside 3500 ATK Great Moths.",
   "cards": [
+   398,
    402,
    402,
    403,
@@ -118,8 +119,6 @@
    409,
    409,
    409,
-   422,
-   422,
    429,
    429,
    429,
@@ -144,12 +143,13 @@
    827,
    827,
    827,
+   848,
    900,
    900,
    900
   ],
   "fusions": [],
-  "deckCost": 2135
+  "deckCost": 2065
  },
  {
   "id": "bot-magna-valkyrion-colossus",
@@ -157,8 +157,8 @@
   "leaderNum": 220,
   "description": "Any two 4-star Magnet Warriors fuse on Turn 1 into 3500/3850 Valkyrion the Magna Warrior.",
   "cards": [
-   220,
-   220,
+   488,
+   488,
    528,
    528,
    528,
@@ -202,17 +202,20 @@
    912,
    538
   ],
-  "deckCost": 1994
+  "deckCost": 1984
  },
  {
   "id": "bot-darknite-crush-dominion",
   "name": "Darknite Crush Dominion",
   "leaderNum": 682,
-  "description": "Spreads lethal Crush terrain that shatters 1500+ ATK enemies while Crush-immune Immortals & Relinquished feast.",
+  "description": "Spreads lethal Crush terrain that shatters 1500+ ATK enemies while Crush-immune Immortals feast.",
   "cards": [
    674,
    674,
    674,
+   675,
+   675,
+   676,
    676,
    676,
    678,
@@ -246,32 +249,31 @@
    827,
    900,
    900,
-   900,
-   905,
-   905,
-   905
+   900
   ],
   "fusions": [],
-  "deckCost": 2400
+  "deckCost": 2410
  },
  {
   "id": "bot-yami-coven-of-chaos",
   "name": "Yami Coven of Chaos",
   "leaderNum": 76,
-  "description": "3700 ATK 4-star Elf engines, Relinquished monster-theft, Cosmo Queen, and Dark Paladin fusions.",
+  "description": "3700 ATK 4-star Elf engines, a Dark Magic Ritual for Magician of Black Chaos, and Dark Paladin fusions.",
   "cards": [
    60,
    60,
-   76,
-   76,
-   78,
-   78,
+   60,
    79,
    79,
    79,
+   87,
+   87,
    92,
    92,
    92,
+   99,
+   99,
+   99,
    685,
    685,
    694,
@@ -292,19 +294,17 @@
    827,
    827,
    827,
+   853,
    900,
    900,
    900,
-   905,
-   905,
-   905,
    907,
    907
   ],
   "fusions": [
    908
   ],
-  "deckCost": 2050
+  "deckCost": 1962
  },
  {
   "id": "bot-gate-guardian-sanctuary",
@@ -314,12 +314,10 @@
   "cards": [
    99,
    99,
-   143,
-   143,
-   143,
-   145,
-   145,
-   145,
+   144,
+   144,
+   144,
+   155,
    156,
    156,
    159,
@@ -349,12 +347,14 @@
    827,
    827,
    832,
+   832,
+   833,
    900,
    900,
    900
   ],
   "fusions": [],
-  "deckCost": 2036
+  "deckCost": 1832
  },
  {
   "id": "bot-crimson-meteor-forge",
@@ -416,13 +416,11 @@
   "leaderNum": 248,
   "description": "Double-speed 2-tile/turn Tigers & War-Lions charging behind Riryoku and Tremendous Fire burn.",
   "cards": [
-   220,
-   220,
+   221,
    226,
    226,
-   248,
-   248,
-   248,
+   226,
+   249,
    266,
    266,
    266,
@@ -453,18 +451,20 @@
    827,
    827,
    827,
+   835,
+   835,
    900,
    900,
    900
   ],
   "fusions": [],
-  "deckCost": 2006
+  "deckCost": 1866
  },
  {
   "id": "bot-abyssal-necropolis",
   "name": "Abyssal Necropolis",
   "leaderNum": 337,
-  "description": "Self-reviving Chakras, 4-star Summoned Skull fusions, Metalzoa, and Riryoku-Burn execution.",
+  "description": "Zera Ritual, 4-star Summoned Skull fusions, Metalzoa, and Riryoku-Burn execution.",
   "cards": [
    104,
    104,
@@ -472,17 +472,16 @@
    294,
    294,
    294,
-   337,
-   337,
+   300,
    340,
    340,
    340,
    342,
    342,
    342,
-   352,
-   352,
-   352,
+   343,
+   343,
+   343,
    700,
    700,
    713,
@@ -503,11 +502,12 @@
    799,
    827,
    827,
+   834,
    900,
    900,
    900
   ],
   "fusions": [],
-  "deckCost": 1758
+  "deckCost": 1670
  }
 ]

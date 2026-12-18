@@ -21,6 +21,13 @@ func (c *Catalog) IsFusionCard(num int) bool {
 	return def != nil && def.Fusion && c.made[num]
 }
 
+// IsRitualMonster says whether a monster is summoned by a ritual card. Like
+// a fusion monster, it never goes in the main deck: the only way onto the
+// field is performing its ritual. (It may still lead a deck.)
+func (c *Catalog) IsRitualMonster(num int) bool {
+	return c.ritualMade[num]
+}
+
 // fuseResults is what every pair of cards in the deck fuses into: the
 // result each pair gives (the first recipe that matches, as in a duel).
 func (c *Catalog) fuseResults(cards []int) map[int]bool {

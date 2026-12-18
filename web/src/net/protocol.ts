@@ -74,7 +74,7 @@ export interface PendingView {
   prompt: string;
   /** For a card in a graveyard, `from` is whose graveyard and `slot` its place in it (0 = oldest). */
   /** `seat` is set when the option is a player (whose LP to restore). */
-  options?: { label: string; num?: number; from?: number; slot?: number; seat?: number; }[];
+  options?: { label: string; num?: number; from?: number; slot?: number; seat?: number; /** The square of an option that is a card on the field. */ x?: number; y?: number; }[];
 }
 
 export interface LegalView {
@@ -158,6 +158,8 @@ export interface ChainStep {
   kind: 'fuse' | 'bonk' | 'equip';
   amount?: number;
   board?: boolean;
+  /** base stood face down on the board: it turns over as it joins the chain. */
+  faceDown?: boolean;
 }
 
 export interface SeatInfo {
@@ -169,6 +171,8 @@ export interface SeatInfo {
   deckName?: string;
   /** A computer player's kind: 'llm', 'llm:<model id>' or a rule-based personality ('balanced'...). */
   botKind?: string;
+  /** The allegiance the seat fights under: its player's account rose, or the host's pick for a computer player. Missing from older servers and replays. */
+  rose?: 'red' | 'white' | 'green';
   connected: boolean;
   open: boolean;
 }
@@ -241,6 +245,8 @@ export type LobbyMessage =
   | { t: 'stand'; }
   /** kind 'bot:llm:<model id>' picks the model; plain 'bot:llm' gets the server's default.
    *  'bot:<personality>' is honoured for administrators only; a plain 'bot' plays a random personality. */
+  /** The host picks a computer player's allegiance ('' lets the room pick). */
+  | { t: 'rose'; seat: number; rose: '' | 'red' | 'white' | 'green'; }
   | { t: 'seat'; seat: number; kind: 'human' | 'bot' | 'bot:balanced' | 'bot:aggressive' | 'bot:builder' | 'bot:defensive' | 'bot:llm' | `bot:llm:${string}`; }
   | { t: 'mode'; mode: '1v1' | '2v2'; }
   /** Plays this deck (empty: a random starter); any player, until the duel starts. */

@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path"
 	"path/filepath"
@@ -85,6 +86,8 @@ type Catalog struct {
 	recipes []recipe
 	// made is every card some recipe makes (see IsFusionCard).
 	made map[int]bool
+	// ritualMade is every monster some ritual card summons (see IsRitualMonster).
+	ritualMade map[int]bool
 	// Which monsters get the ritual frame. (Fusion monsters are marked on
 	// the card itself; see engine.CardDef.Fusion.)
 	ritualMonsters map[int]bool
@@ -189,6 +192,12 @@ func buildCatalog(cardsRaw, fusionsRaw, startersRaw []byte) (*Catalog, []Deck, e
 		catalog.recipes[i].A.index()
 		catalog.recipes[i].B.index()
 		catalog.made[catalog.recipes[i].Result] = true
+	}
+	catalog.ritualMade = map[int]bool{}
+	for _, def := range catalog.cards {
+		if def != nil && def.Kind == engine.KindRitual && def.Effect != nil && def.Effect.Summon != nil {
+			catalog.ritualMade[*def.Effect.Summon] = true
+		}
 	}
 
 	cardsJSON, err := withFaces(cardsRaw, catalog, defs)
@@ -410,9 +419,11 @@ func loadBotDecks(catalog *Catalog) ([]Deck, error) {
 		d.Cards, d.Fusions = catalog.ConvertDeck(d.Cards, d.Fusions)
 		d.Fusions = catalog.FillFusions(d.Cards, d.Fusions)
 		d.DeckCost = catalog.DeckCost(d.Cards)
-		if CheckDeck(catalog, d.Name, d.LeaderNum, d.Cards, d.Fusions) == "" {
-			out = append(out, d)
+		if problem := CheckDeck(catalog, d.Name, d.LeaderNum, d.Cards, d.Fusions); problem != "" {
+			log.Printf("bot deck %s left out: %s", d.ID, problem)
+			continue
 		}
+		out = append(out, d)
 	}
 	return out, nil
 }
@@ -469,6 +480,9 @@ func CheckDeck(c *Catalog, name string, leaderNum int, cards, fusions []int) str
 		}
 		if c.IsFusionCard(num) {
 			return fmt.Sprintf("%s is a fusion monster: it goes in the fusion deck, not the main deck.", def.Name)
+		}
+		if c.IsRitualMonster(num) {
+			return fmt.Sprintf("%s is a ritual monster: only its ritual card summons it, so it cannot go in a deck.", def.Name)
 		}
 		if copies[num]++; copies[num] > MaxCopies {
 			return fmt.Sprintf("A deck holds at most %d copies of a card (%s).", MaxCopies, def.Name)

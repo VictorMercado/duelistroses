@@ -106,6 +106,44 @@ func TestAdminDashboard(t *testing.T) {
 	if w := call("POST", "/api/admin/users", rootToken, `{"name":"Dave","password":"password1"}`); w.Code != http.StatusConflict {
 		t.Errorf("a taken name was accepted: %d", w.Code)
 	}
+
+	// Choosing a Rose team (account and guest).
+	if bob.Rose != "" {
+		t.Errorf("new account started with rose %q", bob.Rose)
+	}
+	if w := call("POST", "/api/auth/rose", bobToken, `{"rose":"purple"}`); w.Code != http.StatusBadRequest {
+		t.Errorf("invalid rose accepted: %d", w.Code)
+	}
+	var roseResp struct {
+		Token string
+		User  User
+	}
+	w = call("POST", "/api/auth/rose", bobToken, `{"rose":"green"}`)
+	decode(t, w, &roseResp)
+	if w.Code != 200 || roseResp.User.Rose != "green" {
+		t.Fatalf("set rose: %d %+v", w.Code, roseResp)
+	}
+	if bobAfter, _, code := login("bob", "newpass"); code != 200 || bobAfter.Rose != "green" {
+		t.Errorf("rose did not persist on account login: %d %+v", code, bobAfter)
+	}
+
+	guestW := call("POST", "/api/auth/guest", "", `{"name":"Visitor"}`)
+	var guestResp struct {
+		Token string
+		User  User
+	}
+	decode(t, guestW, &guestResp)
+	if guestResp.User.Rose != "" {
+		t.Errorf("guest started with rose %q", guestResp.User.Rose)
+	}
+	guestRoseW := call("POST", "/api/auth/rose", guestResp.Token, `{"rose":"white"}`)
+	decode(t, guestRoseW, &guestResp)
+	if guestRoseW.Code != 200 || guestResp.User.Rose != "white" {
+		t.Fatalf("guest set rose: %d %+v", guestRoseW.Code, guestResp)
+	}
+	if verifiedGuest, err := s.Verify(guestResp.Token); err != nil || verifiedGuest.Rose != "white" {
+		t.Errorf("guest rose not preserved in token: %v %+v", err, verifiedGuest)
+	}
 }
 
 func decode(t *testing.T, w *httptest.ResponseRecorder, v any) {

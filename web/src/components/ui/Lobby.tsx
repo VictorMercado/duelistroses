@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { playSfx } from "@/game/sfx";
 import { deckRituals } from "@/game/ritualDeck";
 import { useMenuStore, type LobbyTab } from "@/stores/menuStore";
-import { useSessionStore, type BotStyle } from "@/stores/sessionStore";
+import { useActiveRose, useSessionStore, type BotStyle } from "@/stores/sessionStore";
 import { useGameStore } from "@/stores/gameStore";
 import { useUIStore } from "@/stores/uiStore";
 import { session } from "@/net/session";
@@ -23,12 +23,19 @@ import { watchReplay } from "@/net/replay";
 import RoomPeople from "./RoomPeople";
 import { ClankerConfig } from "./Clanker";
 import { clankerSeat } from "@/game/clanker";
-import { DotrPanel, DotrRoseCrest, DotrStoneButton } from "./DotrKit";
+import { DotrPanel, DotrRoseCrest, DotrRosePicker, DotrStoneButton } from "./DotrKit";
+import type { RoseTeam } from "@/net/api";
 import { iconDeckUrl, iconStarsUrl } from "./dotrAssets";
 
 // Map choices the server understands besides a map id. The picker's empty value means RANDOM_MAP.
 const RANDOM_MAP = "random";
 const GENERATE_MAP = "generate";
+
+const ROSE_LABELS = {
+  red: "Red Rose",
+  white: "White Rose",
+  green: "Green Rose",
+} as const;
 
 /** The map picker's choices: random, generated, then the default and player maps. */
 function MapOptions({ maps }: { maps: MapSummary[] | null; }) {
@@ -52,7 +59,7 @@ function MapOptions({ maps }: { maps: MapSummary[] | null; }) {
 
 const field = "w-full px-2.5 py-2 text-sm outline-none dotr-input";
 const plaqueBtn = "dotr-plaque-btn px-3 py-1.5 font-['UtopiaStd',Georgia,serif] text-xs font-bold uppercase tracking-wider disabled:opacity-40 pointer-coarse:min-h-10";
-const fieldLabel = "mb-1 flex items-center gap-1.5 font-['UtopiaStd',Georgia,serif] text-[11px] font-bold uppercase tracking-[0.09em] text-amber-200/80";
+const fieldLabel = "mb-1 flex items-center gap-1.5 font-['UtopiaStd',Georgia,serif] text-[11px] font-bold uppercase tracking-[0.09em] dotr-label-text";
 
 function SignIn() {
   const setSession = useSessionStore((s) => s.setSession);
@@ -98,21 +105,21 @@ function SignIn() {
         </DotrStoneButton>
       </div>
 
-      <p className="text-xs text-amber-100/65">
+      <p className="text-xs dotr-muted-text">
         New here?{" "}
         <button
           type="button"
-          className="font-semibold text-amber-300 underline decoration-amber-400/60 underline-offset-2 hover:text-amber-200 disabled:cursor-not-allowed disabled:opacity-40"
+          className="font-bold underline decoration-current/60 underline-offset-2 dotr-label-text hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-40"
           disabled={busy || !password}
           title={password ? undefined : "Pick a name and password first"}
           onClick={() => go("register")}
         >
           Create an account
         </button>
-        {!password && <span className="text-amber-100/45"> with the name and password above</span>}
+        {!password && <span> with the name and password above</span>}
       </p>
-      {error && <p className="border border-rose-400/50 bg-rose-950/60 px-2.5 py-1.5 text-sm text-rose-200">{error}</p>}
-      <p className="text-xs text-amber-100/50">An account keeps your decks; a guest keeps them on this browser.</p>
+      {error && <p className="border border-rose-400/50 bg-rose-950/80 px-2.5 py-1.5 text-sm text-rose-100">{error}</p>}
+      <p className="text-xs dotr-muted-text">An account keeps your decks &amp; Rose allegiance; a guest keeps them on this browser.</p>
     </form>
   );
 }
@@ -145,8 +152,8 @@ const innerScroll = "flex flex-col gap-3.5 p-4 sm:p-5 lg:min-h-0 lg:flex-1 lg:ov
 
 type DropdownOption = { value: string; label: string; title?: string; group?: string; };
 
-function Dropdown({ label, value, options, onChange, disabled, title }: {
-  label: string; value: string; options: DropdownOption[]; onChange: (value: string) => void; disabled?: boolean; title?: string;
+function Dropdown({ label, value, options, onChange, disabled, title, darkSurface = false }: {
+  label: string; value: string; options: DropdownOption[]; onChange: (value: string) => void; disabled?: boolean; title?: string; darkSurface?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -170,7 +177,7 @@ function Dropdown({ label, value, options, onChange, disabled, title }: {
   const current = options.find((o) => o.value === value);
   return (
     <div ref={root} className="relative min-w-0 text-xs">
-      <span className={fieldLabel}>{label}</span>
+      <span className={darkSurface ? "mb-1 flex items-center gap-1.5 font-['UtopiaStd',Georgia,serif] text-[11px] font-bold uppercase tracking-[0.09em] text-amber-100/85" : fieldLabel}>{label}</span>
       <button
         type="button"
         disabled={disabled}
@@ -181,17 +188,17 @@ function Dropdown({ label, value, options, onChange, disabled, title }: {
         className={`${field} flex items-center justify-between gap-2 text-left disabled:opacity-40`}
       >
         <span className="min-w-0 flex-1 truncate">{current?.label ?? "Random"}</span>
-        <span aria-hidden className={`shrink-0 text-[10px] text-amber-200/75 transition-transform ${open ? "rotate-180" : ""}`}>▾</span>
+        <span aria-hidden className={`shrink-0 text-[10px] opacity-75 transition-transform ${open ? "rotate-180" : ""}`}>▾</span>
       </button>
       {open && (
-        <div role="listbox" aria-label={label} className="absolute left-0 right-0 top-full z-[95] mt-1 max-h-60 overflow-y-auto border border-amber-400/70 py-1 shadow-2xl dotr-menu-surface">
+        <div role="listbox" aria-label={label} className="absolute left-0 right-0 top-full z-[95] mt-1 max-h-60 overflow-y-auto border border-amber-400/75 bg-[#0f0c14]/98 py-1 text-white shadow-2xl">
           {options.map((opt, idx) => {
             const showGroup = opt.group && opt.group !== options[idx - 1]?.group;
             const selected = opt.value === value;
             return (
               <div key={`${opt.group ?? ""}:${opt.value}`}>
                 {showGroup && (
-                  <p className="border-t border-amber-500/20 px-3 py-1 font-['UtopiaStd',Georgia,serif] text-[10px] font-bold uppercase tracking-wider text-amber-300/70">
+                  <p className="border-t border-amber-500/25 px-3 py-1 font-['UtopiaStd',Georgia,serif] text-[10px] font-bold uppercase tracking-wider text-amber-300/80">
                     {opt.group}
                   </p>
                 )}
@@ -203,8 +210,8 @@ function Dropdown({ label, value, options, onChange, disabled, title }: {
                   onClick={() => { onChange(opt.value); setOpen(false); }}
                   className={`block w-full px-3 py-1.5 text-left text-xs transition-colors ${
                     selected
-                      ? "dotr-bevel-crimson font-bold text-amber-200"
-                      : "text-amber-50/90 hover:bg-amber-400/15"
+                      ? "dotr-theme-bevel font-bold text-amber-100"
+                      : "text-white/90 hover:bg-white/12"
                   }`}
                 >
                   {opt.label}
@@ -225,16 +232,18 @@ function Dropdown({ label, value, options, onChange, disabled, title }: {
 function ModeSetup({ setup, models, llm, defaultModel, decks, botDeckList, deckLabels, maps, error, onStart, onCancel }: {
   setup: GameMode; models: LlmModel[]; llm: boolean; defaultModel: string;
   decks: DeckSummary[]; botDeckList: BotDeckSummary[]; deckLabels: Map<string, string>; maps: MapSummary[] | null; error: string;
-  onStart: (seats: string[], seatDecks: string[]) => Promise<void>; onCancel: () => void;
+  onStart: (seats: string[], seatDecks: string[], seatRoses: string[]) => Promise<void>; onCancel: () => void;
 }) {
   const admin = useSessionStore((s) => !!s.user?.admin);
+  const activeRose = useActiveRose();
   const { deckId, mapId, setDeckId, setMapId, botStyle, setBotStyle, setLlmModel } = useSessionStore();
   // Every Clanker starts as the rule-based bot, with the personality last picked (an administrator's).
   const [kinds, setKinds] = useState<string[]>(() => setup.seats.map(() => (admin ? botStyle : "")));
   const [botDecks, setBotDecks] = useState<string[]>(() => setup.seats.map(() => ""));
+  // Each Clanker's allegiance; "" lets the game pick one (a partner's, else one apart from the other side's).
+  const [botRoses, setBotRoses] = useState<("" | RoseTeam)[]>(() => setup.seats.map(() => ""));
   const [busy, setBusy] = useState(false);
   const setKind = (seat: number, kind: string) => {
-    // Remembered: the next Claude starts on this model, the next rules Clanker on this personality.
     if (kind.startsWith("llm:")) setLlmModel(kind.slice(4));
     else if (kind !== "llm" && admin) setBotStyle(kind as BotStyle);
     setKinds((old) => old.map((k, i) => (i === seat ? kind : k)));
@@ -273,26 +282,27 @@ function ModeSetup({ setup, models, llm, defaultModel, decks, botDeckList, deckL
       await onStart(
         setup.seats.map((who, i) => (who === "you" ? "human" : clankerSeat(kinds[i]))),
         setup.seats.map((who, i) => (who === "clanker" ? botDecks[i] : "")),
+        setup.seats.map((who, i) => (who === "clanker" ? botRoses[i] : "")),
       );
     } finally {
       setBusy(false);
     }
   };
+
   return (
-    // On the page itself, not in the start panel: centred on the screen; a tall one scrolls from the top.
     createPortal(
-      <div className="pointer-events-auto fixed inset-0 z-[80] flex overflow-y-auto overscroll-contain bg-black/75 px-3 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] text-amber-50 backdrop-blur-[2px]" role="dialog" aria-modal aria-label={setup.label}>
+      <div className="pointer-events-auto fixed inset-0 z-[80] flex overflow-y-auto overscroll-contain bg-black/75 px-3 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] backdrop-blur-[2px]" role="dialog" aria-modal aria-label={setup.label}>
         <DotrPanel crown="wide" borderPx={14} className="m-auto flex w-full max-w-2xl flex-col gap-4 px-5 py-6 text-sm">
           <div>
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <p className="font-['UtopiaStd',Georgia,serif] text-2xl font-bold uppercase tracking-[0.06em] dotr-gold-digits">
+              <p className="font-['UtopiaStd',Georgia,serif] text-2xl font-bold uppercase tracking-[0.06em] dotr-theme-heading">
                 {setup.label}
               </p>
-              <span className="font-['UtopiaStd',Georgia,serif] text-xs font-bold uppercase tracking-[0.14em] text-amber-200/70">
+              <span className="font-['UtopiaStd',Georgia,serif] text-xs font-bold uppercase tracking-[0.14em] dotr-muted-text">
                 {setup.mode} Battle
               </span>
             </div>
-            <p className="mt-0.5 text-xs text-amber-100/65">{setup.note}</p>
+            <p className="mt-0.5 text-xs dotr-muted-text">{setup.note}</p>
             <div className="mt-2.5 dotr-gold-rule" />
           </div>
 
@@ -305,53 +315,73 @@ function ModeSetup({ setup, models, llm, defaultModel, decks, botDeckList, deckL
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
-            {teams.map((seats, team) => (
-              <div
-                key={team}
-                className={`flex flex-col gap-3 border border-amber-400/55 p-3 ${
-                  team === 0 ? "dotr-crimson-surface" : "dotr-teal-surface"
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <DotrRoseCrest team={team as 0 | 1} className="size-8" />
-                  <div>
-                    <p className={`font-['UtopiaStd',Georgia,serif] text-base font-bold uppercase tracking-wider dotr-text-shadow ${team === 0 ? "text-rose-200" : "text-sky-100"}`}>
-                      Team {TEAM_NAMES[team]}
-                    </p>
-                    <p className="text-[10px] uppercase tracking-wider text-amber-200/65">
-                      {team === 0 ? "House of Lancaster" : "House of York"}
-                    </p>
+            {teams.map((seats, team) => {
+              const hasYou = seats.some((s) => setup.seats[s] === "you");
+              // A Clanker team flies the rose picked for its first Clanker.
+              const teamRose: RoseTeam = hasYou ? activeRose : botRoses[seats[0]] || (team === 0 ? "red" : "white");
+              const teamTitle = hasYou ? ROSE_LABELS[activeRose] : botRoses[seats[0]] ? ROSE_LABELS[teamRose] : TEAM_NAMES[team];
+              const teamHouse =
+                teamRose === "green"
+                  ? "Order of the Emerald"
+                  : teamRose === "white"
+                    ? "House of York"
+                    : "House of Lancaster";
+              return (
+                <div
+                  key={team}
+                  className={`flex flex-col gap-3 border border-amber-400/55 p-3 text-white ${
+                    teamRose === "green"
+                      ? "bg-[linear-gradient(180deg,#08353a_0%,#145257_52%,#072b2f_100%)]"
+                      : teamRose === "red"
+                        ? "dotr-crimson-surface"
+                        : "dotr-teal-surface"
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <DotrRoseCrest rose={teamRose} className="size-8" />
+                    <div>
+                      <p className={`font-['UtopiaStd',Georgia,serif] text-base font-bold uppercase tracking-wider dotr-text-shadow ${
+                        teamRose === "green" ? "text-emerald-100" : teamRose === "red" ? "text-rose-200" : "text-sky-100"
+                      }`}>
+                        Team {teamTitle}
+                      </p>
+                      <p className="text-[10px] uppercase tracking-wider text-amber-200/75">
+                        {teamHouse}
+                      </p>
+                    </div>
                   </div>
+                  {seats.map((seat) => (
+                    <div key={seat} className="flex flex-col gap-2 border-t border-amber-300/25 pt-2.5">
+                      <p className="text-xs text-amber-50">
+                        <b className="font-['UtopiaStd',Georgia,serif] text-sm tracking-wide">
+                          {setup.seats[seat] === "you" ? "You" : `Clanker ${setup.seats.slice(0, seat + 1).filter((w) => w === "clanker").length}`}
+                        </b>
+                        <span className="text-amber-100/65"> · seat {seat + 1}, {EDGES[seat]} edge</span>
+                      </p>
+                      {setup.seats[seat] === "clanker" && (
+                        <>
+                          <Dropdown
+                            darkSurface
+                            label="Bot Deck"
+                            value={botDecks[seat]}
+                            options={clankerDeckOptions}
+                            onChange={(id) => setBotDeck(seat, id)}
+                            title={botDeckList.find((d) => d.id === botDecks[seat])?.description ?? "Random bot-exclusive boss deck"}
+                          />
+                          <DotrRosePicker auto value={botRoses[seat]} onChange={(rose) => setBotRoses((old) => old.map((r, i) => (i === seat ? rose : r)))} />
+                          <ClankerConfig kind={kinds[seat]} onChange={(kind) => setKind(seat, kind)} models={models} llm={llm} admin={admin} defaultModel={defaultModel} />
+                        </>
+                      )}
+                    </div>
+                  ))}
                 </div>
-                {seats.map((seat) => (
-                  <div key={seat} className="flex flex-col gap-2 border-t border-amber-300/25 pt-2.5">
-                    <p className="text-xs text-amber-50">
-                      <b className="font-['UtopiaStd',Georgia,serif] text-sm tracking-wide">
-                        {setup.seats[seat] === "you" ? "You" : `Clanker ${setup.seats.slice(0, seat + 1).filter((w) => w === "clanker").length}`}
-                      </b>
-                      <span className="text-amber-100/55"> · seat {seat + 1}, {EDGES[seat]} edge</span>
-                    </p>
-                    {setup.seats[seat] === "clanker" && (
-                      <>
-                        <Dropdown
-                          label="Bot Deck"
-                          value={botDecks[seat]}
-                          options={clankerDeckOptions}
-                          onChange={(id) => setBotDeck(seat, id)}
-                          title={botDeckList.find((d) => d.id === botDecks[seat])?.description ?? "Random bot-exclusive boss deck"}
-                        />
-                        <ClankerConfig kind={kinds[seat]} onChange={(kind) => setKind(seat, kind)} models={models} llm={llm} admin={admin} defaultModel={defaultModel} />
-                      </>
-                    )}
-                  </div>
-                ))}
-              </div>
-            ))}
+              );
+            })}
           </div>
 
-          {!playing && <p className="text-xs text-amber-100/60">You watch with every hand visible and can read each Claude&apos;s thinking. The duel pauses while nobody is watching.</p>}
+          {!playing && <p className="text-xs dotr-muted-text">You watch with every hand visible and can read each Claude&apos;s thinking. The duel pauses while nobody is watching.</p>}
 
-          {error && <p className="border border-rose-400/50 bg-rose-950/60 px-2.5 py-1.5 text-rose-200">{error}</p>}
+          {error && <p className="border border-rose-400/50 bg-rose-950/80 px-2.5 py-1.5 text-rose-100">{error}</p>}
           <div className="dotr-gold-rule" />
           <div className="flex items-center gap-3 pt-1">
             <DotrStoneButton tone="gold" disabled={busy} onClick={start}>
@@ -379,26 +409,24 @@ function GameRow({ room, signedIn, admin }: { room: RoomInfo; signedIn: boolean;
   const label = (seats: RoomInfo["seats"]) => seats.map((s) => s.name || (s.open ? "open" : s.kind)).join(" & ");
 
   return (
-    <div className="border-t border-amber-500/20 py-2 text-sm">
+    <div className="border-t py-2 text-sm dotr-divider">
       <div className="flex items-center justify-between gap-2">
         <span className="min-w-0">
-          <span className="font-semibold text-rose-300">{label(teams[0])}</span>{" "}
-          <span className="font-['UtopiaStd',Georgia,serif] text-xs italic text-amber-200/55">vs</span>{" "}
-          <span className="font-semibold text-sky-200">{label(teams[1])}</span>
-          <span className="block text-[11px] text-amber-100/50">
+          <span className="font-semibold dotr-team-red">{label(teams[0])}</span>{" "}
+          <span className="font-['UtopiaStd',Georgia,serif] text-xs italic dotr-muted-text">vs</span>{" "}
+          <span className="font-semibold dotr-team-blue">{label(teams[1])}</span>
+          <span className="block text-[11px] dotr-muted-text">
             {room.id} · {room.mode} · {room.finished ? "finished" : room.started ? "in play" : "waiting for players"}{room.spectators > 0 && ` · ${room.spectators} watching`}
           </span>
         </span>
         <span className="flex shrink-0 gap-1.5">
           {joinable && <button className={plaqueBtn} disabled={!signedIn} onClick={() => session.connect(room.id)}>Join</button>}
-          {/* Nobody plays a duel between computer players: watch it with nothing hidden, no choice to make. */}
           <button className={plaqueBtn} disabled={!signedIn} onClick={() => (botsOnly ? session.connect(room.id, "all") : setChoosing(!choosing))}>Spectate</button>
         </span>
       </div>
       {choosing && !botsOnly && (
-        // Watching is from one side of the table: a team in 2v2, a player in 1v1.
         <div className="mt-2 flex flex-wrap items-center gap-1.5 p-2 text-xs dotr-subpanel">
-          <span className="font-['UtopiaStd',Georgia,serif] uppercase tracking-wider text-amber-200/70">Watch:</span>
+          <span className="font-['UtopiaStd',Georgia,serif] uppercase tracking-wider dotr-label-text">Watch:</span>
           {room.mode === "2v2"
             ? teams.map((_, team) => (
               <button key={team} className={`${plaqueBtn} ${team === 0 ? "!text-rose-200" : "!text-sky-200"}`} onClick={() => session.connect(room.id, `team:${team}`)}>{TEAM_NAMES[team]}</button>
@@ -413,20 +441,11 @@ function GameRow({ room, signedIn, admin }: { room: RoomInfo; signedIn: boolean;
   );
 }
 
-/**
- * The menu. It floats over the empty game board: who you are and how to start
- * a duel on one side, every game being played on the other.
- */
 /** The last token the server confirmed this page load (see Lobby). */
 let vouched = "";
 
 type ServerState = "checking" | "online" | "offline";
 
-/**
- * Whether the game server answers, asked now and then while the menu is
- * open. Only a real answer from it counts: the dev proxy answers on its own
- * (with an error) when the Go server is down. Hidden tabs do not ask (see poll).
- */
 function useServerStatus(onConfig: (config: ServerConfig) => void) {
   const [state, setState] = useState<ServerState>("checking");
   useEffect(() => {
@@ -442,31 +461,31 @@ function useServerStatus(onConfig: (config: ServerConfig) => void) {
 }
 
 const SERVER_LABEL: Record<ServerState, { text: string; dot: string; }> = {
-  checking: { text: "Checking realm…", dot: "bg-amber-200/50 animate-pulse" },
-  online: { text: "Realm online", dot: "bg-emerald-400 shadow-[0_0_6px_#34d399]" },
+  checking: { text: "Checking realm…", dot: "bg-amber-400 animate-pulse" },
+  online: { text: "Realm online", dot: "bg-emerald-500 shadow-[0_0_6px_#34d399]" },
   offline: { text: "Realm offline", dot: "bg-rose-500 shadow-[0_0_6px_#f43f5e]" },
 };
 
 function ServerStatus({ state }: { state: ServerState; }) {
   const { text, dot } = SERVER_LABEL[state];
   return (
-    <p className="mt-1.5 flex items-center justify-center gap-2 text-xs text-amber-100/75 max-lg:justify-start" role="status" aria-live="polite">
+    <p className="mt-1.5 flex items-center justify-center gap-2 text-xs dotr-muted-text max-lg:justify-start" role="status" aria-live="polite">
       <span className={`inline-block size-2 rotate-45 ${dot}`} aria-hidden />
       <span>{text}</span>
-      {state === "offline" && <span className="text-amber-100/45">· start with go run .</span>}
+      {state === "offline" && <span className="opacity-70">· start with go run .</span>}
     </p>
   );
 }
 
 export default function Lobby() {
-  const { token, user, deckId, mapId, setSession, setDeckId, setMapId } = useSessionStore();
+  const { token, user, deckId, mapId, setSession, setDeckId, setMapId, setRosePickerOpen } = useSessionStore();
+  const activeRose = useActiveRose();
   const setBackdrop = useMenuStore((s) => s.setBackdrop);
   const status = useGameStore((s) => s.status);
   const setScreen = useMenuStore((s) => s.setScreen);
   const { notice, setNotice } = useMenuStore();
   const [decks, setDecks] = useState<DeckSummary[]>([]);
   const [botDeckList, setBotDeckList] = useState<BotDeckSummary[]>([]);
-  // The card catalog names each deck's main monster type in the picker.
   const [catalogReady, setCatalogReady] = useState(false);
   useEffect(() => { ensureCatalog().then(() => setCatalogReady(true)).catch(() => { }); }, []);
   const [maps, setMaps] = useState<MapSummary[] | null>(null);
@@ -485,7 +504,6 @@ export default function Lobby() {
   const server = useServerStatus(onConfig);
   const model = useLlmModel(models, defaultModel);
 
-  // A saved token may have expired, or belong to a server that was reset.
   useEffect(() => {
     if (!token || token === vouched) return;
     whoAmI(token)
@@ -496,14 +514,12 @@ export default function Lobby() {
       .catch((e) => { if (e instanceof ApiError && e.status === 401) setSession(null, null); });
   }, [token, setSession]);
 
-  // The list of games is public: it is there before anyone signs in.
   useEffect(() => {
     let live = true;
     const stop = poll(() => listRooms().then((list) => live && setRooms(list)).catch(() => { }), POLL.rooms);
     return () => { live = false; stop(); };
   }, []);
 
-  // Duels we still hold a seat in (after a reload, or leaving mid-game), to rejoin.
   useEffect(() => {
     if (!token) return;
     let live = true;
@@ -528,14 +544,11 @@ export default function Lobby() {
     return () => { live = false; setMaps(null); };
   }, [token, setDeckId]);
 
-  // Fetch the chosen deck's art while the lobby fills, so the first hand shows at once.
   useEffect(() => {
     const deck = decks.find((d) => d.id === deckId);
     if (deck) preloadCards([deck.leaderNum, ...deck.cards].filter((n) => n >= 0));
   }, [decks, deckId]);
 
-  // The chosen deck's leader stands in the middle of the board behind the menu,
-  // its cards laid out face up around it.
   const setBackdropLeader = useMenuStore((s) => s.setBackdropLeader);
   const setBackdropCards = useMenuStore((s) => s.setBackdropCards);
   useEffect(() => {
@@ -546,7 +559,6 @@ export default function Lobby() {
   }, [token, catalogReady, decks, deckId, setBackdropLeader, setBackdropCards]);
   useEffect(() => () => setBackdropCards([]), [setBackdropCards]);
 
-  // The board behind the menu shows the chosen map; plain ground when random or generated.
   useEffect(() => {
     if (!token) { setBackdrop(null); return; }
     if (!maps) return;
@@ -555,31 +567,26 @@ export default function Lobby() {
     setBackdrop(map ? { size: map.size, tiles: map.tiles } : null);
   }, [token, maps, mapId, setMapId, setBackdrop]);
 
-  // Opening the page with ?replay=id plays that recorded duel.
   useEffect(() => {
     const replay = new URLSearchParams(window.location.search).get("replay");
     if (replay) watchReplay(replay);
   }, []);
 
-  // Opening the page with ?room=name joins that room straight away.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const room = params.get("room");
     if (token && room && status === "idle") session.connect(room, params.get("display") === "1" ? "display" : undefined);
   }, [token, status]);
 
-  // The game mode being set up on its standby screen, if any.
   const [setup, setSetup] = useState<GameMode | null>(null);
-  // The game modes section of the start panel, folded under its title.
   const [modesOpen, setModesOpen] = useState(false);
-  // Phones and tablets can fold the start menu down to its title, to see the deck and map behind it.
   const [startFolded, setStartFolded] = useState(false);
 
-  const start = async (mode: "1v1" | "2v2", seats: string[], lobby = false, seatDecks?: string[]) => {
+  const start = async (mode: "1v1" | "2v2", seats: string[], lobby = false, seatDecks?: string[], seatRoses?: string[]) => {
     if (!token) return;
     setError("");
     try {
-      const room = await createRoom(token, { mode, seats, seatDecks, mapId: mapId || RANDOM_MAP, lobby, private: lobby });
+      const room = await createRoom(token, { mode, seats, seatDecks, seatRoses, mapId: mapId || RANDOM_MAP, lobby, private: lobby });
       setSetup(null);
       session.connect(room.id, seats.includes("human") ? undefined : "all");
     } catch (e) {
@@ -587,7 +594,6 @@ export default function Lobby() {
     }
   };
 
-  // An administrator's test table: they play both seats, and nothing is recorded.
   const openSandbox = async () => {
     if (!token) return;
     setError("");
@@ -617,7 +623,7 @@ export default function Lobby() {
   const shownOn = (...tabs: LobbyTab[]) => (tabs.includes(tab) ? "" : "max-lg:hidden");
 
   return (
-    <div className={`${startFolded && tab === "start" ? "max-lg:pointer-events-none" : ""} pointer-events-auto absolute inset-0 flex flex-col gap-3 overflow-y-auto overscroll-contain p-3 pt-(--menu-top) pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] text-amber-50 lg:pointer-events-none lg:flex-row lg:items-start lg:justify-between lg:overflow-hidden`}>
+    <div className={`${startFolded && tab === "start" ? "max-lg:pointer-events-none" : ""} pointer-events-auto absolute inset-0 flex flex-col gap-3 overflow-y-auto overscroll-contain p-3 pt-(--menu-top) pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] lg:pointer-events-none lg:flex-row lg:items-start lg:justify-between lg:overflow-hidden`}>
       {profileOpen && <ProfileModal onClose={() => setProfileOpen(false)} />}
 
       {/* Left War-Room Start Panel */}
@@ -626,20 +632,43 @@ export default function Lobby() {
           <header>
             <div className="flex items-center justify-between gap-2.5">
               <div className="flex min-w-0 flex-1 items-center gap-2.5 lg:justify-between">
-                <DotrRoseCrest team={0} className={`${startFolded ? "max-lg:size-7" : "size-9"} shrink-0`} />
+                {signedIn ? (
+                  <button
+                    type="button"
+                    onClick={() => setRosePickerOpen(true)}
+                    title={`${ROSE_LABELS[activeRose]} · Click to change your Rose & HUD theme`}
+                    aria-label={`Change Rose Allegiance (currently ${ROSE_LABELS[activeRose]})`}
+                    className="shrink-0 cursor-pointer transition-transform hover:scale-105 hover:brightness-115 active:scale-95"
+                  >
+                    <DotrRoseCrest rose={activeRose} className={`${startFolded ? "max-lg:size-7" : "size-9"}`} />
+                  </button>
+                ) : (
+                  <DotrRoseCrest rose="red" className={`${startFolded ? "max-lg:size-7" : "size-9"} shrink-0`} />
+                )}
                 <div className="min-w-0 lg:text-center">
-                  <h1 className={`truncate font-['UtopiaStd',Georgia,serif] font-bold uppercase tracking-[0.07em] leading-none dotr-gold-digits ${startFolded ? "text-2xl max-lg:text-xl" : "text-2xl xl:text-[28px]"}`}>
+                  <h1 className={`truncate font-['UtopiaStd',Georgia,serif] font-bold uppercase tracking-[0.07em] leading-none dotr-theme-heading ${startFolded ? "text-2xl max-lg:text-xl" : "text-2xl xl:text-[28px]"}`}>
                     Duelist City
                   </h1>
                 </div>
-                <DotrRoseCrest team={1} className="size-9 shrink-0 max-lg:hidden" />
+                {signedIn ? (
+                  <button
+                    type="button"
+                    onClick={() => setRosePickerOpen(true)}
+                    title={`${ROSE_LABELS[activeRose]} · Click to change your Rose & HUD theme`}
+                    aria-label={`Change Rose Allegiance (currently ${ROSE_LABELS[activeRose]})`}
+                    className="shrink-0 cursor-pointer transition-transform hover:scale-105 hover:brightness-115 active:scale-95 max-lg:hidden"
+                  >
+                    <DotrRoseCrest rose={activeRose} className="size-9" />
+                  </button>
+                ) : (
+                  <DotrRoseCrest rose="white" className="size-9 shrink-0 max-lg:hidden" />
+                )}
               </div>
 
               <div className="flex shrink-0 items-center gap-2 lg:hidden">
                 {signedIn && !startFolded && <AvatarButton className="lg:hidden" onClick={() => setProfileOpen(true)} />}
-                {/* Folds the menu away, leaving the deck and map behind it in view. */}
                 <button
-                  className="flex size-10 items-center justify-center dotr-plaque-btn text-amber-200"
+                  className="flex size-10 items-center justify-center dotr-plaque-btn"
                   onClick={() => setStartFolded((folded) => !folded)}
                   aria-expanded={!startFolded}
                   aria-controls="start-menu"
@@ -658,22 +687,31 @@ export default function Lobby() {
 
           <div id="start-menu" className={`contents ${startFolded ? "max-lg:hidden" : ""}`}>
             {notice && (
-              <div className="flex items-start justify-between gap-2 border border-rose-400/60 bg-rose-950/65 p-2.5 text-sm text-rose-100">
+              <div className="flex items-start justify-between gap-2 border border-rose-400/60 bg-rose-950/80 p-2.5 text-sm text-rose-100">
                 <span>{notice}</span>
-                <button className="text-amber-100/60 hover:text-white pointer-coarse:min-h-10 pointer-coarse:px-2" aria-label="Dismiss" onClick={() => setNotice("")}>✕</button>
+                <button className="text-white/70 hover:text-white pointer-coarse:min-h-10 pointer-coarse:px-2" aria-label="Dismiss" onClick={() => setNotice("")}>✕</button>
               </div>
             )}
 
             {!signedIn ? <SignIn /> : (
               <>
-                {/* Signed-in Duelist Plaque */}
+                {/* Signed-in Duelist & Rose Allegiance Plaque */}
                 <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm dotr-subpanel max-lg:hidden">
                   <span className="min-w-0 truncate">
-                    <b className="font-['UtopiaStd',Georgia,serif] text-base tracking-wide text-amber-200">{user.name}</b>
-                    {user.guest && <span className="text-xs text-amber-100/60"> (guest)</span>}
-                    {user.admin && <span className="text-xs font-semibold text-fuchsia-300"> · admin</span>}
+                    <b className="font-['UtopiaStd',Georgia,serif] text-base tracking-wide dotr-body-text">{user.name}</b>
+                    {user.guest && <span className="text-xs dotr-muted-text"> (guest)</span>}
+                    {user.admin && <span className="text-xs font-semibold text-fuchsia-400"> · admin</span>}
                   </span>
                   <span className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      className={`${plaqueBtn} flex items-center gap-1.5`}
+                      title="Change your Rose Allegiance & HUD colors"
+                      onClick={() => setRosePickerOpen(true)}
+                    >
+                      <DotrRoseCrest rose={activeRose} className="size-3.5" />
+                      <span>{ROSE_LABELS[activeRose].split(" ")[0]}</span>
+                    </button>
                     {user.admin && <button className={plaqueBtn} onClick={() => setScreen("admin")}>🛡 Admin</button>}
                     <button className={plaqueBtn} onClick={() => setSession(null, null)}>Sign out</button>
                   </span>
@@ -681,10 +719,10 @@ export default function Lobby() {
 
                 {/* Active Seated Duels (Rejoin) */}
                 {seated.map((room) => (
-                  <div key={room.id} className="flex items-center justify-between gap-2 border border-amber-300/70 p-2.5 text-sm dotr-bevel-crimson">
+                  <div key={room.id} className="flex items-center justify-between gap-2 border border-amber-300/70 p-2.5 text-sm text-white dotr-theme-bevel">
                     <span className="min-w-0">
                       <b className="font-['UtopiaStd',Georgia,serif] uppercase tracking-wider text-amber-200 dotr-text-shadow">Duel in Progress</b>
-                      <span className="block truncate text-[11px] text-amber-100/75">
+                      <span className="block truncate text-[11px] text-white/80">
                         {room.id} · {room.mode} · {room.seats.filter((s) => s.userId !== user.id).map((s) => s.name || s.kind).join(", ")}
                       </span>
                     </span>
@@ -719,14 +757,14 @@ export default function Lobby() {
                     </label>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2 border-t border-amber-500/20 pt-2">
-                    <label className={`flex items-center gap-2 text-xs text-amber-100/75 pointer-coarse:min-h-10 ${deckId ? "cursor-pointer hover:text-amber-100" : "opacity-40"}`}>
-                      <input type="checkbox" className="size-4 accent-amber-400" checked={showMenuDeck} disabled={!deckId}
+                  <div className="grid grid-cols-2 gap-2 border-t pt-2 dotr-divider">
+                    <label className={`flex items-center gap-2 text-xs dotr-label-text pointer-coarse:min-h-10 ${deckId ? "cursor-pointer hover:opacity-85" : "opacity-40"}`}>
+                      <input type="checkbox" className="size-4 accent-amber-500" checked={showMenuDeck} disabled={!deckId}
                         onChange={(e) => setShowMenuDeck(e.target.checked)} />
                       Show deck
                     </label>
-                    <label className="flex cursor-pointer items-center gap-2 text-xs text-amber-100/75 hover:text-amber-100 pointer-coarse:min-h-10">
-                      <input type="checkbox" className="size-4 accent-amber-400" checked={showMenuBoard}
+                    <label className="flex cursor-pointer items-center gap-2 text-xs dotr-label-text hover:opacity-85 pointer-coarse:min-h-10">
+                      <input type="checkbox" className="size-4 accent-amber-500" checked={showMenuBoard}
                         onChange={(e) => setShowMenuBoard(e.target.checked)} />
                       Show field
                     </label>
@@ -844,7 +882,7 @@ export default function Lobby() {
                     deckLabels={deckLabels}
                     maps={maps}
                     error={error}
-                    onStart={(seats, seatDecks) => start(setup.mode, seats, false, seatDecks)}
+                    onStart={(seats, seatDecks, seatRoses) => start(setup.mode, seats, false, seatDecks, seatRoses)}
                     onCancel={() => { setSetup(null); setError(""); }}
                   />
                 )}
@@ -852,18 +890,18 @@ export default function Lobby() {
                 {user.admin && (
                   <button
                     onClick={openSandbox}
-                    className="border border-fuchsia-400/50 bg-fuchsia-950/35 p-2.5 text-left transition-colors hover:border-fuchsia-300 hover:bg-fuchsia-950/55 pointer-coarse:min-h-11"
+                    className="border border-fuchsia-400/50 bg-fuchsia-950/75 p-2.5 text-left text-white transition-colors hover:border-fuchsia-300 hover:bg-fuchsia-900/80 pointer-coarse:min-h-11"
                   >
                     <span className="block font-['UtopiaStd',Georgia,serif] text-sm font-bold uppercase tracking-wider text-fuchsia-200 dotr-text-shadow">
                       🧪 Sandbox Table
                     </span>
-                    <span className="text-[11px] text-amber-100/65">
+                    <span className="text-[11px] text-fuchsia-100/75">
                       admin only: play both sides, any card, free summons, no clock
                     </span>
                   </button>
                 )}
 
-                {error && <p className="border border-rose-400/50 bg-rose-950/60 px-2.5 py-1.5 text-sm text-rose-200">{error}</p>}
+                {error && <p className="border border-rose-400/50 bg-rose-950/80 px-2.5 py-1.5 text-sm text-rose-100">{error}</p>}
               </>
             )}
           </div>
@@ -875,19 +913,19 @@ export default function Lobby() {
         <div className={innerScroll}>
           <div className={shownOn("live")}>
             <div className="flex items-center justify-between gap-2">
-              <p className="font-['UtopiaStd',Georgia,serif] text-lg font-bold uppercase tracking-[0.07em] dotr-gold-digits">
+              <p className="font-['UtopiaStd',Georgia,serif] text-lg font-bold uppercase tracking-[0.07em] dotr-theme-heading">
                 Games Being Played
               </p>
-              <span className="font-['UtopiaStd',Georgia,serif] text-xs font-bold text-amber-200/70">
+              <span className="font-['UtopiaStd',Georgia,serif] text-xs font-bold dotr-muted-text">
                 {rooms.length}
               </span>
             </div>
             <div className="my-2 dotr-gold-rule" />
-            {rooms.length === 0 && <p className="text-sm text-amber-100/55">No public games right now. Start one!</p>}
-            {!signedIn && rooms.length > 0 && <p className="mb-1 text-xs text-amber-100/55">Sign in to join or watch.</p>}
+            {rooms.length === 0 && <p className="text-sm dotr-muted-text">No public games right now. Start one!</p>}
+            {!signedIn && rooms.length > 0 && <p className="mb-1 text-xs dotr-muted-text">Sign in to join or watch.</p>}
             {rooms.map((room) => <GameRow key={room.id} room={room} signedIn={signedIn} admin={!!user?.admin} />)}
 
-            <p className="mt-5 font-['UtopiaStd',Georgia,serif] text-lg font-bold uppercase tracking-[0.07em] dotr-gold-digits">
+            <p className="mt-5 font-['UtopiaStd',Georgia,serif] text-lg font-bold uppercase tracking-[0.07em] dotr-theme-heading">
               Recent Duels
             </p>
             <div className="my-2 dotr-gold-rule" />
@@ -895,7 +933,7 @@ export default function Lobby() {
           </div>
 
           <div className={shownOn("friends")}>
-            {signedIn ? <Friends inRoom={false} /> : <p className="text-sm text-amber-100/55 lg:hidden">Sign in to add friends and invite them to a duel.</p>}
+            {signedIn ? <Friends inRoom={false} /> : <p className="text-sm dotr-muted-text lg:hidden">Sign in to add friends and invite them to a duel.</p>}
           </div>
         </div>
       </DotrPanel>
@@ -905,7 +943,6 @@ export default function Lobby() {
 
 const TEAM_NAMES = ["Red Rose", "White Rose"];
 
-// Phones get the system share sheet (Messages, WhatsApp...); elsewhere the link is copied.
 const canShare = typeof navigator !== "undefined" && typeof navigator.share === "function" && window.matchMedia("(pointer: coarse)").matches;
 
 function shareInvite(link: string, roomId: string) {
@@ -925,6 +962,7 @@ export function WaitingRoom({ onLeave }: { onLeave: () => void; }) {
   const status = useGameStore((s) => s.status);
   const log = useGameStore((s) => s.log);
   const userId = useSessionStore((s) => s.user?.id);
+  const activeRose = useActiveRose();
   const botStyle = useSessionStore((s) => s.botStyle);
   const admin = useSessionStore((s) => !!s.user?.admin);
   const [llm, setLlm] = useState(false);
@@ -939,7 +977,6 @@ export function WaitingRoom({ onLeave }: { onLeave: () => void; }) {
   }, []);
   const model = useLlmModel(models, defaultModel);
 
-  // The decks and maps to pick from in a lobby, loaded as the lobby's own pickers load them.
   const token = useSessionStore((s) => s.token);
   const deckId = useSessionStore((s) => s.deckId);
   const setDeckId = useSessionStore((s) => s.setDeckId);
@@ -973,22 +1010,22 @@ export function WaitingRoom({ onLeave }: { onLeave: () => void; }) {
   const link = room ? `${window.location.origin}/?room=${room.id}` : "";
 
   return (
-    <div className="absolute inset-0 z-40 overflow-y-auto overscroll-contain bg-black/50 px-3 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-amber-50">
+    <div className="absolute inset-0 z-40 overflow-y-auto overscroll-contain bg-black/50 px-3 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       {/* The room on the left, everyone in it beside it (below it on phones). */}
       <div className="mx-auto my-5 flex max-w-2xl flex-col items-stretch gap-4 sm:my-10 lg:max-w-[64rem] lg:flex-row lg:items-start">
         <DotrPanel crown="wide" borderPx={14} className="flex min-w-0 flex-1 flex-col gap-4 px-5 py-6 text-sm">
           {!room ? (
-            <p className="font-['UtopiaStd',Georgia,serif] text-base text-amber-100">
+            <p className="font-['UtopiaStd',Georgia,serif] text-base dotr-body-text">
               {status === "closed" ? "Could not join the room." : "Connecting…"}
             </p>
           ) : (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <p className="font-['UtopiaStd',Georgia,serif] text-2xl font-bold uppercase tracking-[0.06em] dotr-gold-digits">
+                  <p className="font-['UtopiaStd',Georgia,serif] text-2xl font-bold uppercase tracking-[0.06em] dotr-theme-heading">
                     {display ? "Arena" : "Lobby"} {room.id}
                   </p>
-                  <p className="text-xs text-amber-100/65">
+                  <p className="text-xs dotr-muted-text">
                     {room.mapName} map · {room.size}×{room.size}
                   </p>
                 </div>
@@ -1001,7 +1038,7 @@ export function WaitingRoom({ onLeave }: { onLeave: () => void; }) {
                         onClick={() => session.lobby({ t: "mode", mode })}
                         className={`px-3.5 py-1.5 font-['UtopiaStd',Georgia,serif] text-sm font-bold uppercase tracking-wider pointer-coarse:min-h-11 disabled:cursor-default ${
                           room.mode === mode
-                            ? "dotr-bevel-crimson border border-amber-300 text-amber-200 dotr-text-shadow"
+                            ? "dotr-theme-bevel border border-amber-300 text-amber-100 dotr-text-shadow"
                             : "dotr-plaque-btn opacity-75"
                         }`}
                       >
@@ -1040,54 +1077,71 @@ export function WaitingRoom({ onLeave }: { onLeave: () => void; }) {
 
               {display && <DisplayLobby />}
               {!display && room.display && seat >= 0 && (
-                <p className="border border-amber-400/50 bg-amber-950/40 px-3 py-2 text-amber-100">
+                <p className="border border-amber-400/50 bg-amber-950/75 px-3 py-2 text-amber-100">
                   🖥 An arena display is showing the board. When the duel starts this phone becomes your controller and holds your hand.
                 </p>
               )}
 
               <div className="grid gap-3 sm:grid-cols-2">
-                {[0, 1].map((team) => (
-                  <div
-                    key={team}
-                    className={`border border-amber-400/55 p-3 ${
-                      team === 0 ? "dotr-crimson-surface" : "dotr-teal-surface"
-                    }`}
-                  >
-                    <div className="mb-2.5 flex items-center gap-2.5">
-                      <DotrRoseCrest team={team as 0 | 1} className="size-8" />
-                      <div>
-                        <p className={`font-['UtopiaStd',Georgia,serif] text-base font-bold uppercase tracking-wider dotr-text-shadow ${team === 0 ? "text-rose-200" : "text-sky-100"}`}>
-                          Team {TEAM_NAMES[team]}
-                        </p>
-                        <p className="text-[10px] uppercase tracking-wider text-amber-200/65">
-                          {team === 0 ? "House of Lancaster" : "House of York"}
-                        </p>
+                {[0, 1].map((team) => {
+                  const teamSeats = room.seats.filter((s) => s.team === team);
+                  const mySide = seat >= 0 && teamSeats.some((s) => s.index === seat);
+                  const teamRose = mySide ? activeRose : team === 0 ? "red" : "white";
+                  return (
+                    <div
+                      key={team}
+                      className={`border border-amber-400/55 p-3 text-white ${
+                        teamRose === "green"
+                          ? "bg-[linear-gradient(180deg,#08353a_0%,#145257_52%,#072b2f_100%)]"
+                          : team === 0
+                            ? "dotr-crimson-surface"
+                            : "dotr-teal-surface"
+                      }`}
+                    >
+                      <div className="mb-2.5 flex items-center gap-2.5">
+                        <DotrRoseCrest rose={teamRose} className="size-8" />
+                        <div>
+                          <p className={`font-['UtopiaStd',Georgia,serif] text-base font-bold uppercase tracking-wider dotr-text-shadow ${
+                            teamRose === "green" ? "text-emerald-100" : team === 0 ? "text-rose-200" : "text-sky-100"
+                          }`}>
+                            Team {mySide ? ROSE_LABELS[activeRose] : TEAM_NAMES[team]}
+                          </p>
+                          <p className="text-[10px] uppercase tracking-wider text-amber-200/70">
+                            {teamRose === "green" ? "Order of the Emerald" : teamRose === "white" ? "House of York" : "House of Lancaster"}
+                          </p>
+                        </div>
                       </div>
-                    </div>
-                    {room.seats.filter((s) => s.team === team).map((s) => (
-                      <div key={s.index} className="flex min-h-10 flex-wrap items-center justify-between gap-2 border-t border-amber-300/25 py-2">
-                        <span>
-                          {s.open ? <span className="italic text-amber-100/45">open seat</span> : <b className="text-amber-50">{s.name}</b>}
-                          {s.userId === room.hostId && s.kind === "human" && !s.open && <span className="text-amber-300"> ★</span>}
-                          {s.index === seat && <span className="text-amber-200/70"> (you)</span>}
-                          <span className="block text-[10px] text-amber-100/55">{EDGES[s.index]} edge{s.deckName && ` · ${s.deckName}`}{s.kind === "bot" && " · Clanker"}</span>
-                        </span>
-                        {room.lobby && (
-                          <span className="flex gap-1">
-                            {s.open && s.index !== seat && !display && <button className={plaqueBtn} onClick={() => session.lobby({ t: "sit", seat: s.index })}>Sit here</button>}
-                            {host && s.open && <button className={plaqueBtn} onClick={() => session.lobby({ t: "seat", seat: s.index, kind: admin && botStyle ? `bot:${botStyle}` : "bot" })}>+ Clanker</button>}
-                            {host && s.kind === "bot" && <button className={plaqueBtn} onClick={() => session.lobby({ t: "seat", seat: s.index, kind: "human" })}>Remove</button>}
-                            {s.index === seat && <button className={plaqueBtn} onClick={() => session.lobby({ t: "stand" })}>Stand up</button>}
+                      {teamSeats.map((s) => (
+                        <div key={s.index} className="flex min-h-10 flex-wrap items-center justify-between gap-2 border-t border-amber-300/25 py-2">
+                          <span className="flex items-center gap-2">
+                            {!s.open && s.rose && <DotrRoseCrest rose={s.rose} className="size-6" />}
+                            <span>
+                            {s.open ? <span className="italic text-amber-100/50">open seat</span> : <b className="text-amber-50">{s.name}</b>}
+                            {s.userId === room.hostId && s.kind === "human" && !s.open && <span className="text-amber-300"> ★</span>}
+                            {s.index === seat && <span className="text-amber-200/80"> (you)</span>}
+                            <span className="block text-[10px] text-amber-100/60">{EDGES[s.index]} edge{s.deckName && ` · ${s.deckName}`}{s.kind === "bot" && " · Clanker"}</span>
+                            </span>
                           </span>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                ))}
+                          {room.lobby && host && s.kind === "bot" && (
+                            <DotrRosePicker value={s.rose ?? ""} onChange={(rose) => session.lobby({ t: "rose", seat: s.index, rose })} />
+                          )}
+                          {room.lobby && (
+                            <span className="flex gap-1">
+                              {s.open && s.index !== seat && !display && <button className={plaqueBtn} onClick={() => session.lobby({ t: "sit", seat: s.index })}>Sit here</button>}
+                              {host && s.open && <button className={plaqueBtn} onClick={() => session.lobby({ t: "seat", seat: s.index, kind: admin && botStyle ? `bot:${botStyle}` : "bot" })}>+ Clanker</button>}
+                              {host && s.kind === "bot" && <button className={plaqueBtn} onClick={() => session.lobby({ t: "seat", seat: s.index, kind: "human" })}>Remove</button>}
+                              {s.index === seat && <button className={plaqueBtn} onClick={() => session.lobby({ t: "stand" })}>Stand up</button>}
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })}
               </div>
 
               {room.lobby && (
-                <p className="text-xs text-amber-100/60">
+                <p className="text-xs dotr-muted-text">
                   {display ? "Players pick a team by taking a seat from their phone. " : "Pick a team by taking a seat on it. "}
                   {seat < 0 && !display && "You are watching; take an open seat to play. "}
                   {room.spectators > 0 && `${room.spectators} watching. `}
@@ -1098,9 +1152,9 @@ export function WaitingRoom({ onLeave }: { onLeave: () => void; }) {
               <div className="flex flex-wrap items-center gap-2 p-2.5 dotr-subpanel">
                 <BecomeDisplayButton />
                 <button className={plaqueBtn} onClick={() => shareInvite(link, room.id)}>{canShare ? "Share invite" : "Copy invite link"}</button>
-                <span className="break-all text-xs text-amber-100/50">{link}</span>
+                <span className="break-all text-xs dotr-muted-text">{link}</span>
               </div>
-              {lastError && <p className="border border-rose-400/50 bg-rose-950/60 px-2.5 py-1.5 text-rose-200">{lastError.text}</p>}
+              {lastError && <p className="border border-rose-400/50 bg-rose-950/80 px-2.5 py-1.5 text-rose-100">{lastError.text}</p>}
 
               {room.lobby && <Friends inRoom />}
 

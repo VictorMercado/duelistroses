@@ -18,7 +18,7 @@ const SCREEN_TABS = [
 /**
  * The menu's tab bar, drawn once by the menu's layout (App) above whichever
  * page is open, in the same place on every page — styled as an ornate
- * Duelists of the Roses gold-framed crimson war-room plaque.
+ * Duelists of the Roses gold-framed plaque following the duelist's Rose allegiance.
  */
 export default function MenuTabs() {
   const screen = useMenuStore((s) => s.screen);
@@ -40,8 +40,8 @@ export default function MenuTabs() {
         title ? "flex-none px-2.5 sm:px-3" : "flex-1 px-1 sm:px-2"
       } relative z-10 truncate font-['UtopiaStd',Georgia,serif] text-[11px] font-bold uppercase tracking-[0.03em] transition-all sm:text-xs sm:tracking-[0.08em] lg:flex-none lg:px-5 lg:text-sm ${
         current
-          ? "dotr-bevel-crimson text-amber-200 ring-1 ring-amber-300/75 dotr-text-shadow"
-          : "text-amber-100/75 hover:bg-amber-300/10 hover:text-amber-50 dotr-text-shadow"
+          ? "dotr-theme-bevel text-amber-100 ring-1 ring-amber-300/80 dotr-text-shadow"
+          : "dotr-nav-tab"
       }`}
     >
       {label}
@@ -52,7 +52,7 @@ export default function MenuTabs() {
     <>
       <div aria-hidden className="pointer-events-none fixed inset-x-0 top-0 z-40 h-(--menu-top) bg-gradient-to-b from-black/95 via-black/80 to-transparent lg:hidden" />
       <nav
-        className="pointer-events-auto fixed left-[max(0.75rem,env(safe-area-inset-left))] right-[max(0.75rem,env(safe-area-inset-right))] top-(--hud-top) z-50 flex h-9 gap-0.5 !bg-[#260604] p-1 text-xs dotr-menu-surface pointer-coarse:h-11 sm:gap-1 lg:hidden"
+        className="pointer-events-auto fixed left-[max(0.75rem,env(safe-area-inset-left))] right-[max(0.75rem,env(safe-area-inset-right))] top-(--hud-top) z-50 flex h-9 gap-0.5 p-1 text-xs dotr-menu-surface dotr-nav-solid pointer-coarse:h-11 sm:gap-1 lg:hidden"
         aria-label="Menu"
       >
         <OrnateGoldFrame borderPx={8} />

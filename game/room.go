@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"math/rand"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,6 +52,8 @@ type SeatSpec struct {
 	Kind    string
 	BotKind string
 	Deck    *content.Deck
+	// Rose is a computer player's allegiance ("red", "white" or "green"); empty picks one (see seatRose).
+	Rose string
 }
 
 type Options struct {
@@ -91,7 +94,10 @@ type slot struct {
 	guest  bool
 	// botKind is how a computer player was asked for: "llm", "llm:<model>",
 	// or a rule-based personality ("balanced"...).
-	botKind  string
+	botKind string
+	// rose is the allegiance the seat fights under: its player's account rose,
+	// or what the host picked for a computer player. Empty: see seatRose.
+	rose     string
 	DeckName string
 	deck     []int
 	leader   int // the deck leader's card number
@@ -109,7 +115,9 @@ type SeatInfo struct {
 	DeckName string `json:"deckName,omitempty"`
 	// BotKind is a computer player's kind: "llm", "llm:<model>" or a
 	// rule-based personality ("balanced", "aggressive"...).
-	BotKind   string `json:"botKind,omitempty"`
+	BotKind string `json:"botKind,omitempty"`
+	// Rose is the allegiance the seat fights under in the duel: "red", "white" or "green".
+	Rose      string `json:"rose"`
 	Connected bool   `json:"connected"`
 	Open      bool   `json:"open"`
 }
@@ -253,6 +261,9 @@ func newRoom(id string, hub *Hub, opts Options, catalog *content.Catalog, botDec
 		case KindPuppet:
 			r.seatPuppet(s)
 		}
+		if s.Kind != KindHuman && validRose(spec.Rose) {
+			s.rose = spec.Rose
+		}
 		r.slots = append(r.slots, s)
 	}
 	r.refreshInfo()
@@ -270,7 +281,7 @@ func (r *Room) botKind(requested string, admin bool) string {
 
 // seatBot puts a computer player in a seat, with a starter deck.
 func (r *Room) seatBot(s *slot, kind string) {
-	s.Kind, s.UserID, s.client, s.botKind = KindBot, "", nil, kind
+	s.Kind, s.UserID, s.client, s.botKind, s.rose = KindBot, "", nil, kind, ""
 	s.bot = r.hub.NewBot(kind)
 	s.Name = s.bot.Name()
 	// Two of the same model at one table need telling apart.
@@ -311,13 +322,13 @@ func (r *Room) botsOnly() bool {
 
 // openSeat empties a seat for a human to take.
 func (r *Room) openSeat(s *slot) {
-	s.Kind, s.bot, s.client, s.botKind = KindHuman, nil, nil, ""
+	s.Kind, s.bot, s.client, s.botKind, s.rose = KindHuman, nil, nil, "", ""
 	s.UserID, s.Name, s.deck, s.DeckName, s.guest, s.leader = "", "", nil, "", false, 0
 }
 
 // seatClient sits a connection down with the deck it brought.
 func (r *Room) seatClient(s *slot, c *Client) {
-	s.UserID, s.Name, s.client, s.guest = c.User.ID, c.User.Name, c, c.User.Guest
+	s.UserID, s.Name, s.client, s.guest, s.rose = c.User.ID, c.User.Name, c, c.User.Guest, c.User.Rose
 	s.deck, s.DeckName, s.leader = c.deck.Cards, c.deck.Name, c.deck.LeaderNum
 	c.seat = s.Index
 }
@@ -416,7 +427,7 @@ func (r *Room) refreshInfo() {
 	info.Paused = r.paused
 	for _, s := range r.slots {
 		info.Seats = append(info.Seats, SeatInfo{
-			Index: s.Index, Team: s.Team, Kind: s.Kind, Name: s.Name, UserID: s.UserID, DeckName: s.DeckName, BotKind: s.botKind,
+			Index: s.Index, Team: s.Team, Kind: s.Kind, Name: s.Name, UserID: s.UserID, DeckName: s.DeckName, BotKind: s.botKind, Rose: r.seatRose(s),
 			Connected: s.Kind != KindHuman || s.client != nil,
 			Open:      s.Kind == KindHuman && s.UserID == "",
 		})
@@ -482,7 +493,7 @@ func (r *Room) Join(c *Client, deck *content.Deck, watch Watch) {
 				old.kick(4409, "You joined this room from another screen")
 			}
 			mine.client = c
-			mine.Name = c.User.Name
+			mine.Name, mine.rose = c.User.Name, c.User.Rose
 			c.seat = mine.Index
 			// Coming back before the duel starts may bring a different deck.
 			if r.game == nil && deck != nil {
@@ -960,6 +971,58 @@ func (r *Room) setSeat(c *Client, index int, kind string) {
 	default:
 		r.openSeat(s)
 	}
+	r.changed()
+}
+
+// Roses are the allegiances a seat can fight under.
+var roses = []string{"red", "white", "green"}
+
+func validRose(rose string) bool { return slices.Contains(roses, rose) }
+
+// seatRose is the allegiance a seat fights under: its own when it has one (a
+// player's account rose, or the one the host picked for a computer player).
+// Otherwise a teammate's, then its team's (team 0 the Red Rose, team 1 the
+// White Rose), then any other, taking one the other team does not fly when it
+// can, so the two sides read apart.
+func (r *Room) seatRose(s *slot) string {
+	if validRose(s.rose) {
+		return s.rose
+	}
+	taken := map[string]bool{}
+	var mates []string
+	for _, o := range r.slots {
+		if o == s || !validRose(o.rose) {
+			continue
+		}
+		if o.Team == s.Team {
+			mates = append(mates, o.rose)
+		} else {
+			taken[o.rose] = true
+		}
+	}
+	preferred := roses[s.Team%2]
+	for _, rose := range append(append(mates, preferred), roses...) {
+		if !taken[rose] {
+			return rose
+		}
+	}
+	return preferred
+}
+
+// setRose lets the host pick a computer player's allegiance ("" picks one).
+func (r *Room) setRose(c *Client, index int, rose string) {
+	if !r.inLobby(c, true) || index < 0 || index >= len(r.slots) {
+		return
+	}
+	s := r.slots[index]
+	if s.Kind == KindHuman {
+		r.refuse(c, "A player fights under their own rose")
+		return
+	}
+	if rose != "" && !validRose(rose) {
+		return
+	}
+	s.rose = rose
 	r.changed()
 }
 

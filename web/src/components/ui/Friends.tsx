@@ -30,7 +30,7 @@ export default function Friends({ inRoom }: { inRoom: boolean; }) {
   useEffect(() => poll(refresh, POLL.friends), [refresh]);
 
   if (guest || !token) {
-    return <p className="text-xs text-amber-100/55">Create an account to add friends and invite them to a lobby. Guests can still join by room name or link.</p>;
+    return <p className="text-xs dotr-muted-text">Create an account to add friends and invite them to a lobby. Guests can still join by room name or link.</p>;
   }
 
   const act = async (action: "request" | "accept" | "remove" | "invite", body: { name?: string; id?: string; }, done?: string) => {
@@ -46,12 +46,12 @@ export default function Friends({ inRoom }: { inRoom: boolean; }) {
   return (
     <div className="dotr-subpanel p-3 text-sm">
       <div className="mb-2 flex items-center justify-between">
-        <p className="font-['UtopiaStd',Georgia,serif] text-base font-bold uppercase tracking-[0.08em] dotr-gold-digits">Friends</p>
+        <p className="font-['UtopiaStd',Georgia,serif] text-base font-bold uppercase tracking-[0.08em] dotr-theme-heading">Friends</p>
       </div>
       <div className="mb-2.5 dotr-gold-rule" />
 
       {list?.invites.map((invite) => (
-        <p key={invite.from.id} className="mb-2 flex items-center justify-between border border-emerald-400/50 bg-emerald-950/60 px-2.5 py-1.5 text-emerald-100">
+        <p key={invite.from.id} className="mb-2 flex items-center justify-between border border-emerald-500/55 bg-emerald-950/75 px-2.5 py-1.5 text-emerald-100">
           <span><b>{invite.from.name}</b> invited you to a lobby</span>
           <button className={small} onClick={() => session.connect(invite.roomId)}>Join</button>
         </p>
@@ -59,7 +59,7 @@ export default function Friends({ inRoom }: { inRoom: boolean; }) {
 
       {list?.incoming.map((person) => (
         <p key={person.id} className="mb-1.5 flex items-center justify-between gap-2">
-          <span className="text-amber-50"><b>{person.name}</b> wants to be friends</span>
+          <span className="dotr-body-text"><b>{person.name}</b> wants to be friends</span>
           <span className="flex gap-1">
             <button className={small} onClick={() => act("accept", { id: person.id }, `You and ${person.name} are now friends.`)}>Accept</button>
             <button className={small} onClick={() => act("remove", { id: person.id })}>Decline</button>
@@ -67,20 +67,20 @@ export default function Friends({ inRoom }: { inRoom: boolean; }) {
         </p>
       ))}
 
-      {list?.friends.length === 0 && <p className="text-xs text-amber-100/55">No friends yet. Add one by their duelist name.</p>}
+      {list?.friends.length === 0 && <p className="text-xs dotr-muted-text">No friends yet. Add one by their duelist name.</p>}
       {list?.friends.map((friend) => (
-        <p key={friend.id} className="flex items-center justify-between border-t border-amber-500/20 py-1.5">
+        <p key={friend.id} className="flex items-center justify-between border-t py-1.5 dotr-divider">
           <span>
-            <span className={`mr-2 inline-block size-2 rotate-45 ${friend.online ? "bg-emerald-400 shadow-[0_0_6px_#34d399]" : "bg-amber-100/25"}`} />
+            <span className={`mr-2 inline-block size-2 rotate-45 ${friend.online ? "bg-emerald-500 shadow-[0_0_6px_#34d399]" : "bg-current opacity-25"}`} />
             {/* In a room the menu's screens are out of reach, so the name is only a link from the menu. */}
             {inRoom ? (
-              <span className="font-semibold text-amber-50">{friend.name}</span>
+              <span className="font-semibold dotr-body-text">{friend.name}</span>
             ) : (
-              <button className="font-semibold text-amber-100 underline decoration-amber-400/40 underline-offset-2 hover:text-amber-300" title={`${friend.name}'s profile`} onClick={() => showProfile(friend.name)}>
+              <button className="font-semibold underline decoration-current/35 underline-offset-2 dotr-body-text hover:opacity-80" title={`${friend.name}'s profile`} onClick={() => showProfile(friend.name)}>
                 {friend.name}
               </button>
             )}
-            <span className="text-xs text-amber-100/45">{friend.roomId ? " · in a room" : friend.online ? " · online" : " · offline"}</span>
+            <span className="text-xs dotr-muted-text">{friend.roomId ? " · in a room" : friend.online ? " · online" : " · offline"}</span>
           </span>
           <span className="flex gap-1">
             {/* Watching goes through the friend: you see the duel as their team does. */}
@@ -100,7 +100,7 @@ export default function Friends({ inRoom }: { inRoom: boolean; }) {
       ))}
 
       {list?.outgoing.map((person) => (
-        <p key={person.id} className="flex items-center justify-between py-1 text-xs text-amber-100/55">
+        <p key={person.id} className="flex items-center justify-between py-1 text-xs dotr-muted-text">
           <span>Request sent to {person.name}</span>
           <button className={small} onClick={() => { playSfx("cancel", 0.4); act("remove", { id: person.id }); }}>Cancel</button>
         </p>
@@ -110,7 +110,7 @@ export default function Friends({ inRoom }: { inRoom: boolean; }) {
         <input className="min-w-0 flex-1 px-2.5 py-1.5 text-sm outline-none dotr-input" placeholder="Add a friend by name" value={name} maxLength={20} onChange={(e) => setName(e.target.value)} />
         <button className={small} disabled={!name.trim()}>Add</button>
       </form>
-      {note && <p className="mt-1.5 text-xs text-amber-200/80">{note}</p>}
+      {note && <p className="mt-1.5 text-xs dotr-label-text">{note}</p>}
     </div>
   );
 }

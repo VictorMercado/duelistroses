@@ -214,8 +214,8 @@ func (g *Game) actSummon(s *Seat, a Action) error {
 
 	// The card already on the square starts the chain: the marked cards are
 	// merged into it one by one, in the order marked. Only when that chain is
-	// not legal do the marked cards merge among themselves first and then
-	// land on it as one.
+	// not legal (onto an ally's monster) do the marked cards merge among
+	// themselves first and then land on it as one.
 	occupant := g.Board[target]
 	// An ally's monster only takes power-ups and real fusions.
 	ally := occupant != nil && occupant.Owner != s.Index
@@ -231,7 +231,10 @@ func (g *Game) actSummon(s *Seat, a Action) error {
 	}
 	if !ok {
 		running, cost, ok = g.mergePlan(nil, cards)
-		if ok && occupant != nil && (g.combineKind(occupant.Def, running) == "" || (ally && !g.allyMerge(occupant.Def, running))) {
+		// What cannot merge into one of our own cards (a monster onto our
+		// face-down spell or trap) replaces it, as two monsters with no recipe
+		// do: the player is never stopped from playing onto their own square.
+		if ok && ally && !g.allyMerge(occupant.Def, running) {
 			ok = false
 		}
 	}
@@ -307,9 +310,9 @@ func (g *Game) actSummon(s *Seat, a Action) error {
 
 // mergePlan works out what cards become when merged in order, onto base when
 // it is given (a card already on the field), and what reaching the field
-// costs. Each card must be able to merge with what the ones before it became,
-// which is a monster as soon as one is involved. Two monsters with no recipe
-// do not fuse: the newer one knocks the older into the graveyard. Only what
+// costs. Each card merges with what the ones before it became; two cards that
+// neither fuse nor power up do not merge: the newer one knocks the older into
+// the graveyard (on the field too, so playing onto one's own spell replaces it). Only what
 // reaches the field is paid for, so a knocked-out card (and whatever was
 // merged into it) costs nothing, and base was paid for when it was played.
 // A fusion costs its most expensive material, never the card it makes: the
@@ -331,9 +334,8 @@ func (g *Game) mergePlan(base *CardDef, cards []*Card) (*CardDef, int, bool) {
 	for _, next := range rest {
 		switch g.combineKind(running, next.Def) {
 		case "":
-			if base != nil {
-				return nil, 0, false
-			}
+			// Neither fuses nor powers up: the newer card knocks the older one
+			// out, even one already on the field (see allyChain for an ally's).
 			running, cost = next.Def, level(next.Def)
 		case "fuse":
 			if fused := g.Cat.Fuse(running, next.Def); fused != nil {
@@ -389,7 +391,7 @@ func (g *Game) combine(base, add *Card) *Card {
 		if g.chain != nil {
 			// A power-up into that face-up monster, which stays as it is, hides nothing.
 			open := baseOpen && kind == "equip" && result == base && !result.FaceDown
-			*g.chain = append(*g.chain, ChainStep{Base: base.Def.Num, Add: add.Def.Num, Result: result.Def.Num, Kind: kind, Amount: amount, Board: onBoard, baseOpen: baseOpen, open: open})
+			*g.chain = append(*g.chain, ChainStep{Base: base.Def.Num, Add: add.Def.Num, Result: result.Def.Num, Kind: kind, Amount: amount, Board: onBoard, FaceDown: onBoard && base.FaceDown, baseOpen: baseOpen, open: open})
 		}
 	}
 

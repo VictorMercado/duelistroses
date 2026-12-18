@@ -157,6 +157,8 @@ type incoming struct {
 	Seat int    `json:"seat"`
 	Kind string `json:"kind"`
 	Mode string `json:"mode"`
+	// A computer player's allegiance, picked by the host ("rose").
+	Rose string `json:"rose"`
 	// The deck a player switches to ("deck": a deck id, empty for a random starter).
 	DeckID string `json:"deckId"`
 	// Whom the host's moderation is for ("perm": a user id; Op and On say what).
@@ -289,6 +291,8 @@ func (c *Client) readPump() {
 			c.room.post(func() { c.room.stand(c) })
 		case "seat":
 			c.room.post(func() { c.room.setSeat(c, m.Seat, m.Kind) })
+		case "rose":
+			c.room.post(func() { c.room.setRose(c, m.Seat, m.Rose) })
 		case "mode":
 			c.room.post(func() { c.room.setMode(c, m.Mode) })
 		case "perm":

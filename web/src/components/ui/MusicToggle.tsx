@@ -17,7 +17,7 @@ const iconBtn =
   "flex h-8 w-8 shrink-0 items-center justify-center text-white hover:text-yellow-500 transition-colors pointer-coarse:h-10 pointer-coarse:w-10";
 
 const dotrIconBtn =
-  "flex h-5 w-5 sm:h-6 sm:w-6 shrink-0 cursor-pointer items-center justify-center text-amber-200 hover:text-white hover:brightness-125 transition-colors drop-shadow-[1px_1px_0_#000]";
+  "flex h-5 w-5 sm:h-6 sm:w-6 shrink-0 cursor-pointer items-center justify-center dotr-hud-stat-text hover:brightness-125 transition-colors";
 
 /** Compact music bar (play/pause, now playing, skip, track picker & volume). */
 export default function MusicToggle({
@@ -72,8 +72,8 @@ export default function MusicToggle({
           className="pointer-events-none absolute left-1/2 top-0 z-30 h-2.5 w-auto -translate-x-1/2 -translate-y-[70%] select-none drop-shadow-[0_1px_2px_#000] sm:h-3"
         />
 
-        {/* Ornate crimson & gold music bar */}
-        <div className="relative flex h-6 items-center gap-0.5 px-1.5 dotr-crimson-surface sm:h-7 sm:gap-1 sm:px-2">
+        {/* Ornate Rose-themed & gold music bar */}
+        <div className="relative flex h-6 items-center gap-0.5 px-1.5 dotr-theme-surface sm:h-7 sm:gap-1 sm:px-2">
           <OrnateGoldFrame borderPx={7} />
 
           <button
@@ -97,7 +97,7 @@ export default function MusicToggle({
           <button
             type="button"
             onClick={() => setOpen((o) => !o)}
-            className="relative z-10 flex h-[17px] min-w-0 flex-1 cursor-pointer items-center gap-1 overflow-hidden px-1.5 text-left dotr-bevel-crimson hover:brightness-115 sm:h-5 sm:px-2"
+            className="relative z-10 flex h-[17px] min-w-0 flex-1 cursor-pointer items-center gap-1 overflow-hidden px-1.5 text-left dotr-theme-bevel hover:brightness-115 sm:h-5 sm:px-2"
             title={`Soundtrack: ${title}`}
             aria-expanded={open}
             aria-label="Music options"
@@ -148,19 +148,19 @@ export default function MusicToggle({
 
         {/* Floating Ornate DotR Soundtrack & Volume Dropdown */}
         {open && (
-          <div className="absolute left-1/2 top-full z-50 mt-1.5 flex w-60 -translate-x-1/2 flex-col gap-2 p-2.5 text-white dotr-crimson-surface shadow-[0_12px_30px_rgba(0,0,0,0.92)] sm:w-68 sm:p-3">
+          <div className="absolute left-1/2 top-full z-50 mt-1.5 flex w-60 -translate-x-1/2 flex-col gap-2 p-2.5 dotr-theme-surface shadow-[0_12px_30px_rgba(0,0,0,0.92)] sm:w-68 sm:p-3">
             <OrnateGoldFrame borderPx={10} />
 
             {/* Header row inside dropdown */}
-            <div className="relative z-10 flex items-center justify-between gap-2 border-b border-amber-500/30 pb-1">
-              <span className="font-serif text-[11px] font-extrabold uppercase tracking-[0.14em] text-amber-200 dotr-text-shadow">
+            <div className="relative z-10 flex items-center justify-between gap-2 border-b pb-1 dotr-divider">
+              <span className="font-serif text-[11px] font-extrabold uppercase tracking-[0.14em] dotr-hud-stat-text">
                 Soundtrack
               </span>
               {tracks.length > 1 && (
                 <button
                   type="button"
                   onClick={skipTrack}
-                  className="flex cursor-pointer items-center gap-1 border border-amber-500/45 bg-black/60 px-1.5 py-0.5 font-sans text-[10px] font-bold text-amber-100 hover:border-amber-300"
+                  className="flex cursor-pointer items-center gap-1 px-1.5 py-0.5 font-sans text-[10px] font-bold dotr-plaque-btn"
                   title="Skip to another track"
                 >
                   <span>Next</span>
@@ -176,7 +176,7 @@ export default function MusicToggle({
               <div
                 role="listbox"
                 aria-label="Choose the soundtrack song"
-                className="relative z-10 flex max-h-48 flex-col gap-0.5 overflow-y-auto border border-amber-500/35 bg-black/65 p-1"
+                className="relative z-10 flex max-h-48 flex-col gap-0.5 overflow-y-auto border border-amber-500/45 bg-black/80 p-1"
               >
                 <button
                   type="button"
@@ -185,7 +185,7 @@ export default function MusicToggle({
                   onClick={() => chooseTrack("")}
                   className={`flex cursor-pointer items-center justify-between gap-2 px-2 py-1 text-left font-sans text-xs font-extrabold dotr-text-shadow transition-colors ${
                     choice === ""
-                      ? "dotr-bevel-teal border border-amber-400/75 text-amber-100"
+                      ? "dotr-theme-accent-bevel border border-amber-300/80 text-white"
                       : "border border-transparent text-amber-50/85 hover:bg-white/10 hover:text-white"
                   }`}
                 >
@@ -208,7 +208,7 @@ export default function MusicToggle({
                       onClick={() => chooseTrack(name)}
                       className={`flex cursor-pointer items-center justify-between gap-2 px-2 py-1 text-left font-sans text-xs font-bold dotr-text-shadow transition-colors ${
                         selected
-                          ? "dotr-bevel-teal border border-amber-400/75 text-amber-100"
+                          ? "dotr-theme-accent-bevel border border-amber-300/80 text-white"
                           : "border border-transparent text-white/85 hover:bg-white/10 hover:text-white"
                       }`}
                     >
@@ -225,7 +225,7 @@ export default function MusicToggle({
             )}
 
             {/* Gold-accented volume bar */}
-            <div className="relative z-10 flex items-center gap-2 px-1.5 py-1 dotr-bevel-crimson">
+            <div className="relative z-10 flex items-center gap-2 px-1.5 py-1 dotr-theme-bevel">
               <button
                 type="button"
                 onClick={() => setVolume(muted ? lastVolRef.current : 0)}

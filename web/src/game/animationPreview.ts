@@ -733,10 +733,25 @@ export const ANIMATIONS: AnimationPreview[] = [
   },
   {
     id: 'boardFusion', label: 'Fusion with a card on the field',
-    note: 'A card from the hand fuses with one already standing on the board, which drops in from above.',
+    note: 'A card from the hand fuses with one already standing on the board, which rises from the board into the held place on the left.',
     beats: (ctx) => {
       const a = monsterNum(ctx);
       return chain(ctx, [{ base: a, add: otherMonster(a), result: sampleFusion(), kind: 'fuse', board: true }]);
+    },
+  },
+  {
+    id: 'boardFusionChain', label: 'Fusion chain onto a face-down card',
+    note: 'Three marked cards played onto a face-down card of ours: it rises from the board on the left, turning face up, and the hand\'s cards slide in one by one, in the order marked.',
+    beats: (ctx) => {
+      const a = monsterNum(ctx);
+      const b = otherMonster(a);
+      const fused = sampleFusion();
+      const c = otherMonster(b);
+      return chain(ctx, [
+        { base: a, add: b, result: fused, kind: 'fuse', board: true, faceDown: true },
+        { base: fused, add: c, result: c, kind: 'bonk', board: true },
+        { base: c, add: sampleEquip(), result: c, kind: 'equip', amount: 500, board: true },
+      ]);
     },
   },
   {

@@ -36,6 +36,12 @@ type User struct {
 	Guest bool   `json:"guest"`
 	// Admin users may watch any duel with nothing hidden.
 	Admin bool `json:"admin,omitempty"`
+	// Rose is the duelist's chosen faction and HUD palette ("red", "white" or "green").
+	Rose string `json:"rose,omitempty"`
+}
+
+func validRose(rose string) bool {
+	return rose == "red" || rose == "white" || rose == "green"
 }
 
 type account struct {
@@ -44,6 +50,7 @@ type account struct {
 	Hash string `json:"hash"`
 	// Admin is admin access granted from the dashboard (see admin.go).
 	Admin   bool      `json:"admin,omitempty"`
+	Rose    string    `json:"rose,omitempty"`
 	Created time.Time `json:"created,omitempty"`
 }
 
@@ -142,6 +149,7 @@ func loadOrCreateKey(path string) (*rsa.PrivateKey, error) {
 type claims struct {
 	Name  string `json:"name"`
 	Guest bool   `json:"guest,omitempty"`
+	Rose  string `json:"rose,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -151,8 +159,12 @@ func (s *Service) Issue(u User) (string, error) {
 	if u.Guest {
 		lifetime = 30 * 24 * time.Hour
 	}
+	var guestRose string
+	if u.Guest && validRose(u.Rose) {
+		guestRose = u.Rose
+	}
 	token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims{
-		Name: u.Name, Guest: u.Guest,
+		Name: u.Name, Guest: u.Guest, Rose: guestRose,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer: s.issuer, Subject: u.ID, Audience: jwt.ClaimStrings{Audience},
 			IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(lifetime)),
@@ -172,7 +184,7 @@ func (s *Service) Verify(raw string) (User, error) {
 	if c.Subject == "" {
 		return User{}, errors.New("token has no subject")
 	}
-	return s.withRole(User{ID: c.Subject, Name: c.Name, Guest: c.Guest}), nil
+	return s.withRole(User{ID: c.Subject, Name: c.Name, Guest: c.Guest, Rose: c.Rose}), nil
 }
 
 func adminSet(names []string) map[string]bool {
@@ -192,10 +204,21 @@ func adminSet(names []string) map[string]bool {
 func (s *Service) withRole(u User) User {
 	if u.Guest {
 		u.Admin = false
+		if !validRose(u.Rose) {
+			u.Rose = ""
+		}
 		return u
 	}
-	a, ok := s.store.Find(u.Name)
+	a, ok := s.store.Get(u.ID)
+	if !ok {
+		a, ok = s.store.Find(u.Name)
+	}
 	u.Admin = s.admins[strings.ToLower(u.Name)] || (ok && a.ID == u.ID && a.Admin)
+	if ok && a.ID == u.ID && validRose(a.Rose) {
+		u.Rose = a.Rose
+	} else if !validRose(u.Rose) {
+		u.Rose = ""
+	}
 	return u
 }
 
@@ -340,6 +363,34 @@ func (s *Service) Register(mux *http.ServeMux) {
 			User
 			Token string `json:"token"`
 		}{u, token})
+	})
+
+	mux.HandleFunc("POST /api/auth/rose", func(w http.ResponseWriter, r *http.Request) {
+		u, _, err := s.FromRequest(r)
+		if err != nil {
+			fail(w, http.StatusUnauthorized, "sign in first")
+			return
+		}
+		var body struct {
+			Rose string `json:"rose"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&body); err != nil {
+			fail(w, http.StatusBadRequest, "malformed request")
+			return
+		}
+		rose := strings.ToLower(strings.TrimSpace(body.Rose))
+		if !validRose(rose) {
+			fail(w, http.StatusBadRequest, "choose red, white or green")
+			return
+		}
+		if !u.Guest {
+			if _, err := s.store.Update(u.ID, func(a *account) { a.Rose = rose }); err != nil {
+				fail(w, http.StatusInternalServerError, "could not save your rose allegiance")
+				return
+			}
+		}
+		u.Rose = rose
+		s.respondWithToken(w, u)
 	})
 
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {

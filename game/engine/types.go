@@ -335,12 +335,22 @@ type Choice struct {
 	// Graveyards are public, so this lets the client show the choice in place.
 	From *int `json:"from,omitempty"`
 	Slot *int `json:"slot,omitempty"`
+	// For a card on the field: its square. Where a card stands is public, so
+	// the client can light the option on the board as it is picked.
+	X *int `json:"x,omitempty"`
+	Y *int `json:"y,omitempty"`
 	// For a choice between players (whose LP to restore): that seat.
 	Seat *int `json:"seat,omitempty"`
 	// What the option refers to, private to the engine.
 	seat   int
 	index  int
 	cardID int
+}
+
+// fieldChoice is an option naming a card on the field, with its square.
+func fieldChoice(label string, num *int, c *Card) Choice {
+	x, y := c.Pos.X, c.Pos.Y
+	return Choice{Label: label, Num: num, X: &x, Y: &y, cardID: c.ID}
 }
 
 // Pending is a decision the game is blocked on. It always has at least one
@@ -465,6 +475,8 @@ type ChainStep struct {
 	Kind   string `json:"kind"`
 	Amount int    `json:"amount,omitempty"`
 	Board  bool   `json:"board,omitempty"`
+	// FaceDown: Base stood face down on the board (it turns over as it joins the chain).
+	FaceDown bool `json:"faceDown,omitempty"`
 	// baseOpen: Base was face up on the board, so everyone already knew it.
 	// open: the whole step is public. A power-up went into a face-up monster
 	// on the board, which stays face up: the equip event names the power-up,

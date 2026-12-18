@@ -1,7 +1,10 @@
 import { Component, Suspense, type ReactNode } from "react";
 import { useTexture } from "@react-three/drei";
 import { Path, PlaneGeometry, Shape, ShapeGeometry, SRGBColorSpace, Vector2 } from "three";
-import { ROSE_EMBLEMS, SEAT_COLORS } from "@/const";
+import { SEAT_COLORS } from "@/const";
+import { ROSE_EMBLEM, teamRose } from "@/game/rose";
+import { useGameStore } from "@/stores/gameStore";
+import type { RoseTeam } from "@/net/api";
 import { cardArt, catalogCard } from "@/game/catalog";
 
 /*
@@ -66,7 +69,9 @@ export function LeaderPiece({ seat, team, num, facing, back, backOpacity = 0.55,
   back?: string; backOpacity?: number;
   guard?: (art: ReactNode) => ReactNode;
 }) {
-  const texture = useTexture(ROSE_EMBLEMS[team % 2]);
+  // The seat's rose (team is the fallback for an older server or replay, see roseOf).
+  const rose = useGameStore((s) => (s.room?.seats[seat]?.rose as RoseTeam | undefined) ?? teamRose(team));
+  const texture = useTexture(ROSE_EMBLEM[rose]);
   const art = catalogCard(num) ? <Suspense fallback={null}><LeaderArt num={num} facing={facing} corner /></Suspense> : null;
   return (
     <>

@@ -3,6 +3,7 @@ package content
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 
 	"duelistRoses/db"
@@ -119,5 +120,36 @@ func TestDeckRituals(t *testing.T) {
 	}
 	if len(catalog.Rituals([]int{60, 297})) != 0 {
 		t.Fatal("a deck with no ritual spell has no rituals")
+	}
+}
+
+// A ritual monster only reaches the field through its ritual card: no deck
+// may hold it, though it may still lead one.
+func TestRitualMonstersStayOutOfDecks(t *testing.T) {
+	catalog, _, err := embeddedCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const blueEyes, ultimate = 0, 2 // Blue-Eyes White Dragon; Blue-Eyes Ultimate Dragon, summoned by "Ultimate Dragon"
+	if !catalog.IsRitualMonster(ultimate) || catalog.IsRitualMonster(blueEyes) {
+		t.Fatal("Blue-Eyes Ultimate Dragon should be the ritual monster, not Blue-Eyes White Dragon")
+	}
+	// Plain main-deck monsters, three of each.
+	var cards []int
+	for num := 100; len(cards) < DeckSize; num++ {
+		def := catalog.Card(num)
+		if def == nil || !def.IsMonster() || def.Locked || def.IsGod() || catalog.IsFusionCard(num) || catalog.IsRitualMonster(num) {
+			continue
+		}
+		for i := 0; i < MaxCopies && len(cards) < DeckSize; i++ {
+			cards = append(cards, num)
+		}
+	}
+	if problem := CheckDeck(catalog, "Plain", ultimate, cards, nil); problem != "" {
+		t.Fatalf("a ritual monster may lead a deck: %s", problem)
+	}
+	cards[0] = ultimate
+	if problem := CheckDeck(catalog, "Cheat", blueEyes, cards, nil); !strings.Contains(problem, "ritual monster") {
+		t.Fatalf("a deck holding a ritual monster was accepted: %q", problem)
 	}
 }

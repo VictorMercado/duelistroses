@@ -33,6 +33,7 @@ import typeIconsGridUrl from "@/assets/ui/type-icons-grid.png";
 import attrOrbsGridUrl from "@/assets/ui/attr-orbs-grid.png";
 import crestRoseRedUrl from "@/assets/ui/crest-rose-red.png";
 import crestRoseWhiteUrl from "@/assets/ui/crest-rose-white.png";
+import crestRoseGreenUrl from "@/assets/ui/crest-rose-green.png";
 import stoneBannerBlueUrl from "@/assets/ui/stone-banner-blue.webp";
 import stoneBannerGoldUrl from "@/assets/ui/stone-banner-gold.webp";
 import stoneBannerCrimsonUrl from "@/assets/ui/stone-banner-crimson.webp";
@@ -74,6 +75,7 @@ export {
   attrOrbsGridUrl,
   crestRoseRedUrl,
   crestRoseWhiteUrl,
+  crestRoseGreenUrl,
   stoneBannerBlueUrl,
   stoneBannerGoldUrl,
   stoneBannerCrimsonUrl,

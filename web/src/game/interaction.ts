@@ -539,8 +539,8 @@ function handle(action: InputAction, device: InputDevice) {
   // A decision the server is waiting on comes before everything else.
   if (ctx.choosing) {
     const options = ctx.view.pending?.options ?? [];
-    if (action === 'UP' || action === 'LEFT') set({ choiceIndex: (state.choiceIndex - 1 + options.length) % options.length });
-    else if (action === 'DOWN' || action === 'RIGHT') set({ choiceIndex: (state.choiceIndex + 1) % options.length });
+    if (action === 'UP' || action === 'LEFT') set(choicePatch((state.choiceIndex - 1 + options.length) % options.length));
+    else if (action === 'DOWN' || action === 'RIGHT') set(choicePatch((state.choiceIndex + 1) % options.length));
     else if (action === 'CONFIRM') send({ type: 'choose', choice: state.choiceIndex });
     return;
   }
@@ -698,8 +698,9 @@ function handle(action: InputAction, device: InputDevice) {
           set({ mode: { ...mode, index: (mode.index + (action === 'RIGHT' ? 1 : -1) + count) % count } });
           playSfx('blip', 0.25);
           return;
-        case 'UP': case 'PREV': otherGraveyard(ctx, mode, -1); return;
-        case 'DOWN': case 'NEXT': otherGraveyard(ctx, mode, 1); return;
+        // LB / RB (the bumpers) also flip between the seats' graveyards.
+        case 'UP': case 'PREV': case 'POSITION': otherGraveyard(ctx, mode, -1); return;
+        case 'DOWN': case 'NEXT': case 'FLIP': otherGraveyard(ctx, mode, 1); return;
         case 'CONFIRM': {
           const preview = gravePreview(ctx.view, mode.seat, mode.index);
           if (preview) set({ preview });
@@ -735,7 +736,16 @@ function handle(action: InputAction, device: InputDevice) {
 
 export function pointTile(x: number, y: number) {
   const ctx = context();
-  if (!ctx || ctx.choosing) return;
+  if (!ctx) return;
+  if (ctx.choosing) {
+    // Choosing a card on the field: a tap on one of the options highlights
+    // it, and a second tap on it chooses it.
+    const index = (ctx.view.pending?.options ?? []).findIndex((o) => o.x === x && o.y === y);
+    if (index < 0) return;
+    if (index === get().choiceIndex) dispatch('CONFIRM', 'pointer');
+    else selectChoice(index);
+    return;
+  }
   let { mode } = get();
   set({ cursor: { x, y }, device: 'pointer', followCard: null });
   // Tapping the board closes an open graveyard, and the tap counts as on the board.
@@ -763,9 +773,20 @@ export function pointHand(index: number) {
   else set({ handIndex: index, device: 'pointer' });
 }
 
+/**
+ * Highlighting an option, with the board cursor on its card when it is one on
+ * the field, so the player sees on the board which card they are picking.
+ */
+function choicePatch(index: number): Partial<InteractionState> {
+  const option = useGameStore.getState().view?.pending?.options?.[index];
+  return option?.x !== undefined && option.y !== undefined
+    ? { choiceIndex: index, cursor: { x: option.x, y: option.y }, followCard: null }
+    : { choiceIndex: index };
+}
+
 /** Highlights an option without choosing it (a first tap). */
 export function selectChoice(index: number) {
-  set({ choiceIndex: index, device: 'pointer' });
+  set({ ...choicePatch(index), device: 'pointer' });
 }
 
 /** Opens a seat's graveyard (the counter on its HUD panel), or switches to it if one is open. */
@@ -924,7 +945,10 @@ function reconcile(answered: boolean) {
     if (state.handIndex >= ctx.hand.length) patch.handIndex = Math.max(0, ctx.hand.length - 1);
 
     const pending = ctx.view.pending ? `${ctx.view.pending.kind}:${ctx.view.pending.options?.length}` : '';
-    if (pending !== lastPending) { lastPending = pending; patch.choiceIndex = 0; }
+    if (pending !== lastPending) {
+      lastPending = pending;
+      Object.assign(patch, choicePatch(0));
+    }
 
     // The first state of a game: start with the cursor on our own leader.
     const half = Math.floor(ctx.view.size / 2);

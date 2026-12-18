@@ -1,4 +1,4 @@
-import { catalogCard } from '@/game/catalog';
+import { allCards, catalogCard } from '@/game/catalog';
 import type { CatalogCard } from '@/net/api';
 
 /**
@@ -29,6 +29,27 @@ export function tributeLabel(t: Tribute): string {
   if (t.maxAtk) parts.push(`ATK ≤ ${t.maxAtk}`);
   if (t.minDef) parts.push(`DEF ≥ ${t.minDef}`);
   return parts.length ? parts.join(" ") : "any monster";
+}
+
+let ritualMade: Set<number> | undefined;
+let ritualMadeFrom: CatalogCard[] | undefined;
+
+/**
+ * Whether a monster is summoned by a ritual card (content.IsRitualMonster):
+ * it never goes in a deck, its ritual card brings it. It may still lead one.
+ */
+export function isRitualMonster(num: number): boolean {
+  const card = catalogCard(num);
+  if (!card || card.kind !== 'monster') return false;
+  const all = allCards();
+  if (!ritualMade || ritualMadeFrom?.length !== all.length) {
+    ritualMade = new Set(all.flatMap((c) => {
+      const summon = (c.effect as RitualEffect | undefined)?.summon;
+      return c.kind === 'ritual' && summon !== undefined ? [summon] : [];
+    }));
+    ritualMadeFrom = all;
+  }
+  return ritualMade.has(num);
 }
 
 /** What a ritual spell summons and sacrifices, or undefined for any other card. */
@@ -65,4 +86,43 @@ export function deckRituals(cards: number[]): Ritual[] {
     if (r) out.push({ ...r, met: tributesMet(r.tributes, defs) });
   }
   return out;
+}
+
+/** The ritual spell that summons a ritual monster: a working one, if any does. */
+export function ritualSpellFor(summonNum: number): CatalogCard | undefined {
+  const spells = allCards().filter((c) => c.kind === 'ritual' && (c.effect as RitualEffect | undefined)?.summon === summonNum && !c.locked);
+  return spells.find((c) => c.implemented !== false) ?? spells[0];
+}
+
+/**
+ * What putting a ritual monster "in" a deck really adds: its ritual spell, and
+ * a monster for each sacrifice the deck cannot pay yet. Cards already in the
+ * deck pay first (each copy once). A named sacrifice adds that card; any other
+ * adds another copy of a fitting card the deck has, else the strongest fitting
+ * card that may go in a deck. `fits(num, copies)` says whether one more copy
+ * of a card may go in, with `copies` already in the deck plus the plan.
+ * Undefined when no ritual spell summons it or a sacrifice cannot be found.
+ */
+export function ritualPlan(summonNum: number, deck: number[], fits: (card: CatalogCard, copies: number) => boolean): { spell: CatalogCard; add: number[]; } | undefined {
+  const spell = ritualSpellFor(summonNum);
+  const tributes = (spell?.effect as RitualEffect | undefined)?.tributes ?? [];
+  if (!spell) return undefined;
+  const add = [spell.num];
+  const copies = (num: number) => deck.filter((n) => n === num).length + add.filter((n) => n === num).length;
+  if (!fits(spell, copies(spell.num) - 1)) return undefined;
+  // Named sacrifices first: they have only one answer.
+  const order = [...tributes].sort((a, b) => Number(!a.name) - Number(!b.name));
+  const unused = deck.map(catalogCard).filter((c): c is CatalogCard => !!c);
+  const pool = allCards().filter((c) => c.kind === 'monster' && !c.locked && c.implemented !== false);
+  for (const t of order) {
+    const paid = unused.findIndex((c) => acceptsTribute(t, c));
+    if (paid >= 0) { unused.splice(paid, 1); continue; }
+    const candidates = pool
+      .filter((c) => acceptsTribute(t, c) && fits(c, copies(c.num)))
+      .sort((a, b) => Number(!deck.includes(b.num)) - Number(!deck.includes(a.num)) || (b.atk ?? 0) - (a.atk ?? 0));
+    const pick = candidates[0];
+    if (!pick) return undefined;
+    add.push(pick.num);
+  }
+  return { spell, add };
 }

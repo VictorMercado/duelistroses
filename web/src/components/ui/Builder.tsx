@@ -13,7 +13,7 @@ import { CardInspector } from "./CardPreview";
 import DeckAssistant from "./DeckAssistant";
 import { candidates, fuse, isFusionCard, makeable, MAX_FUSION_DECK, recipesFor } from "@/game/fusionDeck";
 import type { FusionMatcher } from "@/net/api";
-import { deckRituals, ritualOf, tributeLabel, type Ritual } from "@/game/ritualDeck";
+import { deckRituals, isRitualMonster, ritualOf, ritualPlan, tributeLabel, type Ritual } from "@/game/ritualDeck";
 
 const DECK_SIZE = 40;
 // The deck leader has its own slot on top of the 40: 41 in all.
@@ -90,6 +90,9 @@ function withNewFusions(before: number[], after: number[], fusions: number[]): {
   return { fusions: [...fusions, ...added], added };
 }
 const names = (nums: number[]) => nums.map((n) => catalogCard(n)?.name ?? `#${n}`).join(", ");
+
+/** Where the quick-add choice is remembered (see DeckBuilder). */
+const QUICK_ADD_KEY = "duelist-builder-quick-add";
 
 function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
   const setDeckId = useSessionStore((s) => s.setDeckId);
@@ -188,6 +191,14 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
   /** How many more copies of a card fit, or why none do. */
   const room = (card: CatalogCard): { free: number; why?: string; } => {
     if (card.locked) return { free: 0, why: `${card.name} is locked.` };
+    // A ritual monster never goes in itself: picking it adds its ritual card and the sacrifices the deck lacks.
+    if (isRitualMonster(card.num)) {
+      const plan = planRitual(card);
+      if (!plan) return { free: 0, why: `${card.name} is a ritual monster, and its ritual card or sacrifices cannot go in this deck.` };
+      const space = DECK_SIZE - draft.cards.length;
+      if (plan.add.length > space) return { free: 0, why: `${card.name} needs ${plan.add.length} free slots: ${plan.spell.name} and its sacrifices.` };
+      return { free: 1 };
+    }
     if (isFusionCard(card.num)) {
       if (draft.fusions.includes(card.num)) return { free: 0, why: `${card.name} is in the fusion deck.` };
       if (draft.fusions.length >= MAX_FUSION_DECK) return { free: 0, why: `The fusion deck is full (${MAX_FUSION_DECK}).` };
@@ -213,7 +224,19 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
     notify(said.length ? { text: said.join(" ") } : null);
   };
 
+  /** What picking a ritual monster adds: its ritual card and the sacrifices the deck lacks (see ritualPlan). */
+  const planRitual = (card: CatalogCard) => ritualPlan(card.num, draft.cards, (c, copies) =>
+    !c.locked && copies < MAX_COPIES && !isFusionCard(c.num) && !isRitualMonster(c.num));
+
   const add = (card: CatalogCard, copies = 1) => {
+    if (isRitualMonster(card.num)) {
+      const plan = room(card).free > 0 ? planRitual(card) : undefined;
+      if (!plan) return;
+      const [, ...sacrifices] = plan.add;
+      addCards(plan.add); // as any cards: the fusions they make join the fusion deck
+      notify({ text: `${card.name} is a ritual monster: added ${plan.spell.name}${sacrifices.length ? ` and ${names(sacrifices)} for its sacrifices` : ""}. The ritual summons it.` });
+      return;
+    }
     // A fusion monster goes in the fusion deck, once its materials are picked.
     if (isFusionCard(card.num)) {
       if (room(card).free > 0) setPicking(card.num);
@@ -235,6 +258,18 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
   };
 
   const open = (num: number, list: number[]) => { playSfx("infoUp", 0.4); setFocus(num); setInspect({ num, list }); };
+  // Quick add: a tap on a card in the list puts a copy in the deck instead of
+  // opening it (its ⓘ corner still does). Remembered on this device.
+  const [quickAdd, setQuickAddState] = useState(() => localStorage.getItem(QUICK_ADD_KEY) === "1");
+  const setQuickAdd = (on: boolean) => { setQuickAddState(on); localStorage.setItem(QUICK_ADD_KEY, on ? "1" : "0"); };
+  const tapCard = (card: CatalogCard, list: number[]) => {
+    if (!quickAdd) { open(card.num, list); return; }
+    setFocus(card.num);
+    const fits = room(card);
+    if (fits.free < 1) { playSfx("cant", 0.4); notify({ text: fits.why ?? `${card.name} cannot go in the deck.`, bad: true }); return; }
+    playSfx("cardIn", 0.35);
+    add(card);
+  };
   const step = useCallback((by: number) => setInspect((cur) => {
     if (!cur) return cur;
     const at = cur.list.indexOf(cur.num);
@@ -552,6 +587,9 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
           <label className="flex items-center gap-1 text-[11px] text-white/70 lg:gap-1.5 lg:text-xs">
             <input type="checkbox" checked={workingOnly} onChange={(e) => setWorkingOnly(e.target.checked)} /> working only
           </label>
+          <label className="flex items-center gap-1 text-[11px] text-white/70 lg:gap-1.5 lg:text-xs" title="Tap a card to add it to the deck; its ⓘ corner opens it">
+            <input type="checkbox" checked={quickAdd} onChange={(e) => setQuickAdd(e.target.checked)} /> quick add
+          </label>
         </div>
 
         <div className="grid min-h-0 flex-1 grid-cols-[repeat(auto-fill,minmax(5.25rem,1fr))] content-start gap-1.5 overflow-y-auto overscroll-contain pb-28 sm:grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))] lg:gap-2 lg:pb-0">
@@ -559,7 +597,7 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
           {shown.map((card) => (
             <button
               key={card.num}
-              onClick={() => open(card.num, shown.map((c) => c.num))}
+              onClick={() => tapCard(card, shown.map((c) => c.num))}
               onMouseEnter={() => setFocus(card.num)}
               title={card.text}
               // Off-screen tiles skip layout and painting until scrolled near (12rem: a tile's height, about).
@@ -573,6 +611,19 @@ function DeckBuilder({ token, notify }: { token: string; notify: Notify; }) {
                 {counts.has(card.num) && <span className="min-w-[1.25rem] bg-yellow-400 px-1 text-center text-[11px] font-bold text-black shadow" title="Copies in deck">×{counts.get(card.num)}</span>}
                 {draft.fusions.includes(card.num) && <span className="min-w-[1.25rem] bg-violet-400 px-1 text-center text-[11px] font-bold text-black shadow" title="In the fusion deck">F</span>}
               </span>
+              {quickAdd && (
+                <span
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Inspect ${card.name}`}
+                  title="Inspect"
+                  className="absolute bottom-1.5 left-1.5 z-10 flex size-6 items-center justify-center rounded-full border border-yellow-300/80 bg-black/85 text-[12px] font-bold italic text-yellow-200 shadow hover:bg-yellow-900 pointer-coarse:size-8"
+                  onClick={(e) => { e.stopPropagation(); open(card.num, shown.map((c) => c.num)); }}
+                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); open(card.num, shown.map((c) => c.num)); } }}
+                >
+                  i
+                </span>
+              )}
               <span className="pointer-events-none absolute inset-x-1 bottom-1 bg-black/85 px-1 py-0.5 text-[10px] leading-tight text-white opacity-0 transition-opacity group-hover:opacity-100 lg:text-[11px]">{card.name}</span>
             </button>
           ))}

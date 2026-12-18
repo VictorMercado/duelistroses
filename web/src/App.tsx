@@ -5,13 +5,16 @@ import { TOUCH, Vector3 } from "three";
 import { useCameraFocus } from "@/stores/cameraFocus";
 import { Perf } from "r3f-perf";
 import { useUIStore } from "@/stores/uiStore";
-import { selectRole, useGameStore } from "@/stores/gameStore";
+import { selectPerspective, selectRole, useGameStore } from "@/stores/gameStore";
+import { setDuelRose } from "@/stores/sessionStore";
+import { roseOf } from "@/game/rose";
 import GameBoard from "@/components/game/GameBoard";
 import FusionSequence, { AnnouncementGuard } from "@/components/game/FusionSequence";
 import { useAnnouncing } from "@/stores/announcing";
 import { paceClock } from "@/game/pace";
 import ControlPanel from "@/components/ui/ControlPanel";
 import MenuTabs from "@/components/ui/MenuTabs";
+import RoseAllegianceModal from "@/components/ui/RoseAllegianceModal";
 import MusicToggle from "@/components/ui/MusicToggle";
 import FPSCounter from "@/components/ui/FPSCounter";
 import Hud from "@/components/ui/Hud";
@@ -375,6 +378,12 @@ export default function App() {
   const showFPS = useUIStore((s) => s.showFPS);
   const status = useGameStore((s) => s.status);
   const inGame = useGameStore((s) => s.view !== null);
+  // In a duel the page wears the rose of the seat played or watched, not the account's.
+  const duelRose = useGameStore((s) => (s.view ? roseOf(s.room, s.view, Math.max(0, selectPerspective(s))) : null));
+  useEffect(() => {
+    setDuelRose(duelRose);
+  }, [duelRose]);
+  useEffect(() => () => setDuelRose(null), []);
   const menuScreen = useMenuStore((s) => s.screen);
   // Watching a recorded duel: the board as a spectator sees it, with the replay's controls.
   const replaying = useReplayStore((s) => s.doc !== null);
@@ -419,6 +428,7 @@ export default function App() {
         <div className="pointer-events-none absolute inset-0 z-40">
           <MenuTabs />
           {menuScreen === "lobby" ? <Lobby /> : menuScreen === "profile" ? <ProfilePage /> : menuScreen === "settings" ? <ControlPanel page controlsRef={{ current: null }} {...audio} /> : <Builder />}
+          <RoseAllegianceModal />
         </div>
       ))}
       {/* Our cards that reached a new rarity in the duel, celebrated on our return to the lobby. */}

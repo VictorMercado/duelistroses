@@ -4,7 +4,8 @@ import { crumb, reportError } from './errorReport';
 
 export const GAME_URL = SERVER_URL;
 
-export interface User { id: string; name: string; guest: boolean; admin?: boolean; }
+export type RoseTeam = 'red' | 'white' | 'green';
+export interface User { id: string; name: string; guest: boolean; admin?: boolean; rose?: RoseTeam; }
 
 export interface CatalogCard {
   num: number;
@@ -107,13 +108,16 @@ export const signIn = (kind: 'guest' | 'login' | 'register', name: string, passw
   request<{ token: string; user: User; }>(`${GAME_URL}/api/auth/${kind}`, post({ name, password }));
 /** Who the token belongs to, with a renewed token to use from now on. */
 export const whoAmI = (token: string) => request<User & { token?: string; }>(`${GAME_URL}/api/auth/me`, {}, token);
+/** Pledge or change the duelist's Rose faction ("red" | "white" | "green"), returning an updated token and user. */
+export const chooseRose = (token: string, rose: RoseTeam) =>
+  request<{ token: string; user: User; }>(`${GAME_URL}/api/auth/rose`, post({ rose }), token);
 export type LlmModel = { id: string; label: string; note: string; };
 export type ServerConfig = { llmBots: boolean; catalogLoaded: boolean; llmModels?: LlmModel[]; llmDefault?: string; };
 export const serverConfig = () => request<ServerConfig>(`${GAME_URL}/api/config`);
 export const listRooms = () => request<RoomInfo[]>(`${GAME_URL}/api/rooms`);
 /** Duels in progress where we hold a seat, public or private. */
 export const mySeatedRooms = (token: string) => request<RoomInfo[]>(`${GAME_URL}/api/rooms/mine`, {}, token);
-export const createRoom = (token: string, options: { id?: string; mode: string; seats: string[]; seatDecks?: string[]; size?: number; mapId?: string; lobby?: boolean; private?: boolean; /** An administrator's sandbox (they play both seats); the server ignores mode and seats. */ sandbox?: boolean; }) =>
+export const createRoom = (token: string, options: { id?: string; mode: string; seats: string[]; seatDecks?: string[]; /** A computer seat's allegiance ('' picks one). */ seatRoses?: string[]; size?: number; mapId?: string; lobby?: boolean; private?: boolean; /** An administrator's sandbox (they play both seats); the server ignores mode and seats. */ sandbox?: boolean; }) =>
   request<RoomInfo>(`${GAME_URL}/api/rooms`, post(options), token);
 
 // --- game server: administration ---

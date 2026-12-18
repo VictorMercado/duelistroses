@@ -12,15 +12,18 @@ import { session } from "@/net/session";
 import { openSandboxReplay, useReplaying } from "@/net/replay";
 import CardFace from "./CardFace";
 import { hintsFor, isGraveChoice, terrainOf, trackBarHeight, trackInspector, type Hint } from "@/game/hints";
-import { ASSET_URL, MONSTER_KINDS, NEGATIVE_TERRAIN, POSITIVE_TERRAIN, ROSE_EMBLEMS } from "@/const";
+import { ASSET_URL, MONSTER_KINDS, NEGATIVE_TERRAIN, POSITIVE_TERRAIN } from "@/const";
 import type { TerrainType } from "@/types";
+import { ROSE_EMBLEM, roseOf } from "@/game/rose";
 import ExodiaOverlay from "./ExodiaOverlay";
 import { KeyboardHelpButton } from "./KeyboardHelp";
 import { useExodiaStore } from "@/stores/exodiaStore";
-import { DotrAttrOrb, DotrTypeIcon, OrnateGoldFrame, SpinningTerrainTile } from "./DotrKit";
+import { DotrAttrOrb, DotrRoseCrest, DotrStoneButton, DotrTypeIcon, OrnateGoldFrame, SpinningTerrainTile } from "./DotrKit";
 import {
   crestArchMdUrl,
   crestStuddedWideUrl,
+  iconGraveUrl,
+  iconStarsUrl,
   portraitFrameUrl,
   dotrTerrainLabel,
   plaqueEffectUrl,
@@ -138,7 +141,7 @@ export function TilePreview() {
         <button onClick={closeTilePreview} className="absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center bg-black/60 text-lg text-white/70 hover:text-white pointer-coarse:h-11 pointer-coarse:w-11" aria-label="Close terrain details">
           ✕
         </button>
-        <div className="flex aspect-square w-full items-center justify-center dotr-crimson-surface [@media(max-height:500px)]:w-2/5">
+        <div className="flex aspect-square w-full items-center justify-center dotr-theme-surface [@media(max-height:500px)]:w-2/5">
           <SpinningTerrainTile textureUrl={terrain.textureUrl} className="w-[58%]" />
         </div>
         <div className="space-y-2 border-t-2 border-yellow-700 p-4 [@media(max-height:500px)]:border-l-2 [@media(max-height:500px)]:border-t-0">
@@ -268,7 +271,7 @@ const SHORT_ACTION_TEXT: Record<string, string> = {
   "Next graveyard": "Next grave",
 };
 
-/** Medieval Duelists of the Roses beveled plaque palette for commands inside the crimson center box. */
+/** Medieval Duelists of the Roses beveled plaque palette for commands inside the center HUD box. */
 function dotrCommandStyle(action: Hint[0], text: string): string {
   if (action === "COMMIT") {
     return "border-amber-300/80 bg-[linear-gradient(180deg,#6e4e14,#3d2907)] text-amber-100 hover:brightness-125";
@@ -280,9 +283,9 @@ function dotrCommandStyle(action: Hint[0], text: string): string {
     return "border-amber-400/65 bg-[linear-gradient(180deg,#4e3110,#291705)] text-amber-200 hover:brightness-125";
   }
   if (text === "Play" || text.startsWith("Summon")) {
-    return "dotr-bevel-teal border-amber-400/75 text-cyan-50 hover:brightness-125";
+    return "dotr-theme-action-bevel text-white hover:brightness-125";
   }
-  return "border-amber-500/45 bg-[linear-gradient(180deg,#2c0b08,#150403)] text-amber-100/95 hover:border-amber-300 hover:text-white";
+  return "dotr-theme-cmd";
 }
 
 /**
@@ -360,6 +363,8 @@ function DotrBottomInspector({
         ? "text-rose-300"
         : "text-white";
 
+  const focusSeat = card ? card.owner : leader?.index;
+
   const canInspectInfo = (!!card && !card.hidden) || (!!leader && leader.leaderNum >= 0);
   const openFocusedDetails = () => {
     if (card && !card.hidden) inspectCard(card.id);
@@ -373,12 +378,14 @@ function DotrBottomInspector({
   return (
     <div
       ref={trackInspector}
+      // The bar wears the rose of whoever owns the card or leader in focus; otherwise our own (the page's).
+      data-rose={focusSeat !== undefined ? roseOf(room, view, focusSeat) : undefined}
       className="hud-scale-bottom pointer-events-none absolute left-0 bottom-(--hud-bottom) z-40 px-[max(0.375rem,env(safe-area-inset-left))] sm:px-4 lg:px-8"
     >
       {/* Stacked (phones, upright tablets): the card and terrain previews sit on top, the centre box spans the full width under them */}
       <div className="mx-auto flex w-full max-w-[90rem] flex-wrap items-end justify-between gap-x-1.5 gap-y-3 spread:flex-nowrap spread:justify-start spread:gap-2.5">
-        {/* LEFT BOX: Ornate Gold & Crimson Card Preview Window */}
-        <div className="pointer-events-auto relative h-[6.5rem] w-[4.85rem] shrink-0 dotr-crimson-surface sm:h-[9.2rem] sm:w-[6.9rem] lg:h-[10.25rem] lg:w-[7.7rem]">
+        {/* LEFT BOX: Ornate Gold & Rose-Themed Card Preview Window */}
+        <div className="pointer-events-auto relative h-[6.5rem] w-[4.85rem] shrink-0 dotr-theme-surface sm:h-[9.2rem] sm:w-[6.9rem] lg:h-[10.25rem] lg:w-[7.7rem]">
           <img
             src={crestArchMdUrl}
             alt=""
@@ -420,7 +427,7 @@ function DotrBottomInspector({
               <div className="relative aspect-[68/98] h-full max-w-full shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
                 <CardFace num={leader.leaderNum} className="h-full w-full" />
                 <img
-                  src={ROSE_EMBLEMS[leader.team % ROSE_EMBLEMS.length]}
+                  src={ROSE_EMBLEM[roseOf(room, view, leader.index)]}
                   alt=""
                   draggable={false}
                   className="pointer-events-none absolute bottom-1 right-1 size-4 drop-shadow-[0_1px_2px_#000] sm:size-5"
@@ -432,7 +439,7 @@ function DotrBottomInspector({
           )}
         </div>
 
-        {/* Phones: the gap between the two previews holds chat, mic and End turn */}
+        {/* Phones: the gap between the two previews holds one row: chat, End turn, mic */}
         {phoneTools && (
           <div className="pointer-events-auto flex min-w-0 flex-1 flex-col items-center justify-end gap-2 self-stretch pb-1 spread:hidden">
             {phoneTools}
@@ -440,7 +447,7 @@ function DotrBottomInspector({
         )}
 
         {/* CENTER BOX: Authentic PS2 DotR Proportions (Big Name & Type on Left + Stacked [𝒜 ATK] / [𝒟 DEF] on Right) + Command Strip */}
-        <div className="pointer-events-auto relative flex min-w-0 flex-1 flex-col justify-between gap-1.5 px-2.5 py-2 dotr-crimson-surface stacked:order-last stacked:basis-full sm:px-3.5 sm:py-2.5 lg:px-4 lg:py-3">
+        <div className="pointer-events-auto relative flex min-w-0 flex-1 flex-col justify-between gap-1.5 px-2.5 py-2 dotr-theme-surface stacked:order-last stacked:basis-full sm:px-3.5 sm:py-2.5 lg:px-4 lg:py-3">
           <img
             src={crestStuddedWideUrl}
             alt=""
@@ -451,7 +458,7 @@ function DotrBottomInspector({
           <OrnateGoldFrame borderPx={11} />
 
           {/* Command bar along the top of the center box, above the card's stats */}
-          <div className="relative z-10 flex flex-wrap items-center gap-1 border-b border-amber-500/25 pb-1.5 sm:flex-nowrap sm:gap-1.5">
+          <div className="relative z-10 flex flex-wrap items-center gap-1 border-b pb-1.5 dotr-divider sm:flex-nowrap sm:gap-1.5">
             {commandRow}
           </div>
 
@@ -465,7 +472,7 @@ function DotrBottomInspector({
             {card?.hidden ? (
               <>
                 {/* Hidden Card Top-Left: "? ? ? ? ? ? ? ? ? ? ? ?" */}
-                <div className="flex h-7 min-w-0 items-center px-2.5 dotr-bevel-crimson sm:h-9 sm:px-3.5 lg:h-[42px]">
+                <div className="flex h-7 min-w-0 items-center px-2.5 dotr-theme-bevel sm:h-9 sm:px-3.5 lg:h-[42px]">
                   {card.class || card.type ? (
                     <span className="flex min-w-0 items-center gap-2.5 truncate font-sans text-sm font-extrabold tracking-wider text-amber-200 dotr-text-shadow sm:text-[19px] lg:text-[22px]">
                       <span className="whitespace-nowrap tracking-[0.22em] text-white">? ? ? ?</span>
@@ -489,7 +496,7 @@ function DotrBottomInspector({
                     className="size-7 sm:size-9 lg:size-[42px]"
                     title={card.type || card.class ? `Scouted: ${card.type ?? card.class}` : "Unknown card type"}
                   />
-                  <div className="flex h-full min-w-[7rem] items-center px-3 dotr-bevel-crimson sm:min-w-[11rem] sm:px-4">
+                  <div className="flex h-full min-w-[7rem] items-center px-3 dotr-theme-accent-bevel sm:min-w-[11rem] sm:px-4">
                     <span className="font-sans text-sm font-extrabold tracking-[0.24em] text-white dotr-text-shadow sm:text-[20px] sm:tracking-[0.3em] lg:text-[24px]">
                       ? ? ? ? ?
                     </span>
@@ -511,7 +518,7 @@ function DotrBottomInspector({
             ) : def && card && def.kind === "monster" && there ? (
               <>
                 {/* MONSTER ROW 1 LEFT: Big Card Name */}
-                <div className="flex h-7 min-w-0 items-center justify-between gap-2 px-2.5 dotr-bevel-crimson sm:h-9 sm:px-3.5 lg:h-[42px]">
+                <div className="flex h-7 min-w-0 items-center justify-between gap-2 px-2.5 dotr-theme-bevel sm:h-9 sm:px-3.5 lg:h-[42px]">
                   <span className="truncate font-sans text-sm font-extrabold tracking-[0.07em] text-white dotr-text-shadow sm:text-[20px] lg:text-[24px]">
                     {def.name}
                   </span>
@@ -544,7 +551,7 @@ function DotrBottomInspector({
                     draggable={false}
                     className="size-6 shrink-0 select-none sm:size-9 lg:size-[42px]"
                   />
-                  <div className="flex h-full min-w-0 flex-1 items-center justify-end gap-2 px-1.5 dotr-bevel-crimson sm:px-5">
+                  <div className="flex h-full min-w-0 flex-1 items-center justify-end gap-2 px-1.5 dotr-theme-bevel sm:px-5">
                     {bonus !== 0 && (
                       <span
                         className={`font-mono text-[10px] font-bold max-sm:hidden sm:text-xs ${
@@ -571,7 +578,7 @@ function DotrBottomInspector({
                     className="size-7 sm:size-9 lg:size-[42px]"
                     title={def.type ? titleCase(def.type) : "Monster"}
                   />
-                  <div className="flex h-full min-w-0 flex-1 items-center px-2.5 dotr-bevel-crimson sm:px-3.5">
+                  <div className="flex h-full min-w-0 flex-1 items-center px-2.5 dotr-theme-accent-bevel sm:px-3.5">
                     <span className="truncate font-sans text-xs font-extrabold uppercase tracking-[0.08em] text-white dotr-text-shadow sm:text-[19px] sm:tracking-[0.12em] lg:text-[22px]">
                       {(def.type ?? "MONSTER").replace(/-/g, " ")}
                     </span>
@@ -628,7 +635,7 @@ function DotrBottomInspector({
                     draggable={false}
                     className="size-6 shrink-0 select-none sm:size-9 lg:size-[42px]"
                   />
-                  <div className="flex h-full min-w-0 flex-1 items-center justify-end gap-2 px-1.5 dotr-bevel-crimson sm:px-5">
+                  <div className="flex h-full min-w-0 flex-1 items-center justify-end gap-2 px-1.5 dotr-theme-bevel sm:px-5">
                     {card.defense && (
                       <span className="font-mono text-[10px] font-bold uppercase text-cyan-200/85 max-sm:hidden sm:text-xs">
                         DEF
@@ -645,7 +652,7 @@ function DotrBottomInspector({
             ) : def && card ? (
               <>
                 {/* SPELL / TRAP / POWER-UP / RITUAL */}
-                <div className="flex h-7 min-w-0 items-center justify-between gap-2 px-2.5 dotr-bevel-crimson sm:h-9 sm:px-3.5 lg:h-[42px]">
+                <div className="flex h-7 min-w-0 items-center justify-between gap-2 px-2.5 dotr-theme-bevel sm:h-9 sm:px-3.5 lg:h-[42px]">
                   <span className="truncate font-sans text-sm font-extrabold tracking-[0.07em] text-white dotr-text-shadow sm:text-[20px] lg:text-[24px]">
                     {def.name}
                   </span>
@@ -663,7 +670,7 @@ function DotrBottomInspector({
                 </div>
 
                 {/* Right column spanning both rows for readable spell/trap effect text */}
-                <div className="hidden min-w-0 items-center px-3 py-1 dotr-bevel-crimson sm:row-span-2 sm:flex">
+                <div className="hidden min-w-0 items-center px-3 py-1 dotr-theme-bevel sm:row-span-2 sm:flex">
                   <p className="line-clamp-2 font-sans text-xs font-semibold leading-snug text-amber-50/95 dotr-text-shadow lg:text-sm">
                     {def.text || `${titleCase(def.category ?? def.kind)} card.`}
                   </p>
@@ -676,7 +683,7 @@ function DotrBottomInspector({
                     className="size-7 sm:size-9 lg:size-[42px]"
                     title={def.category ?? titleCase(def.kind)}
                   />
-                  <div className="flex h-full min-w-0 flex-1 items-center px-2.5 dotr-bevel-crimson sm:px-3.5">
+                  <div className="flex h-full min-w-0 flex-1 items-center px-2.5 dotr-theme-accent-bevel sm:px-3.5">
                     <span className="truncate font-sans text-sm font-extrabold uppercase tracking-[0.12em] text-white dotr-text-shadow sm:text-[19px] lg:text-[22px]">
                       {def.category ?? def.kind}
                     </span>
@@ -698,7 +705,7 @@ function DotrBottomInspector({
             ) : leader ? (
               <>
                 {/* DECK LEADER: Big Name + Rank on Left, Stacked [𝒜 ATK] / [𝒟 DEF] on Right */}
-                <div className="flex h-7 min-w-0 items-center justify-between gap-2 px-2.5 dotr-bevel-crimson sm:h-9 sm:px-3.5 lg:h-[42px]">
+                <div className="flex h-7 min-w-0 items-center justify-between gap-2 px-2.5 dotr-theme-bevel sm:h-9 sm:px-3.5 lg:h-[42px]">
                   <span className="truncate font-sans text-sm font-extrabold tracking-[0.07em] text-white dotr-text-shadow sm:text-[20px] lg:text-[24px]">
                     {leaderDef?.name ?? (room?.seats[leader.index]?.name || "Deck Leader")}
                   </span>
@@ -715,7 +722,7 @@ function DotrBottomInspector({
                     draggable={false}
                     className="size-6 shrink-0 select-none sm:size-9 lg:size-[42px]"
                   />
-                  <div className="flex h-full min-w-0 flex-1 items-center justify-end px-1.5 dotr-bevel-crimson sm:px-5">
+                  <div className="flex h-full min-w-0 flex-1 items-center justify-end px-1.5 dotr-theme-bevel sm:px-5">
                     <span className="font-sans text-sm font-extrabold tracking-normal tabular-nums sm:tracking-[0.18em] text-white dotr-text-shadow sm:text-[21px] lg:text-[25px]">
                       {leaderDef?.atk ?? "—"}
                     </span>
@@ -729,7 +736,7 @@ function DotrBottomInspector({
                     className="size-7 sm:size-9 lg:size-[42px]"
                     title={leaderDef?.type ? titleCase(leaderDef.type) : "Deck Leader"}
                   />
-                  <div className="flex h-full min-w-0 flex-1 items-center justify-between gap-2 overflow-hidden px-2.5 dotr-bevel-crimson sm:px-3.5">
+                  <div className="flex h-full min-w-0 flex-1 items-center justify-between gap-2 overflow-hidden px-2.5 dotr-theme-accent-bevel sm:px-3.5">
                     <span className="truncate font-sans text-xs font-extrabold uppercase tracking-[0.1em] text-white dotr-text-shadow sm:text-[18px] lg:text-[21px]">
                       {(leaderDef?.type ?? "LEADER").replace(/-/g, " ")}
                     </span>
@@ -752,7 +759,7 @@ function DotrBottomInspector({
                     draggable={false}
                     className="size-6 shrink-0 select-none sm:size-9 lg:size-[42px]"
                   />
-                  <div className="flex h-full min-w-0 flex-1 items-center justify-end px-1.5 dotr-bevel-crimson sm:px-5">
+                  <div className="flex h-full min-w-0 flex-1 items-center justify-end px-1.5 dotr-theme-bevel sm:px-5">
                     <span className="font-sans text-sm font-extrabold tracking-normal tabular-nums sm:tracking-[0.18em] text-white dotr-text-shadow sm:text-[21px] lg:text-[25px]">
                       {leaderDef?.def ?? "—"}
                     </span>
@@ -762,11 +769,11 @@ function DotrBottomInspector({
             ) : (
               <>
                 {/* EMPTY TILE */}
-                <div className="flex h-7 min-w-0 items-center justify-between gap-2 px-2.5 dotr-bevel-crimson sm:h-9 sm:px-3.5 lg:h-[42px]">
+                <div className="flex h-7 min-w-0 items-center justify-between gap-2 px-2.5 dotr-theme-bevel sm:h-9 sm:px-3.5 lg:h-[42px]">
                   <span className="truncate font-sans text-sm font-extrabold tracking-[0.1em] text-amber-100 dotr-text-shadow sm:text-[20px] lg:text-[24px]">
                     {terrainLabel}
                   </span>
-                  <span className="shrink-0 whitespace-nowrap font-mono text-xs text-white/65 sm:text-sm">
+                  <span className="shrink-0 whitespace-nowrap font-mono text-xs text-white/75 sm:text-sm">
                     ({cursor.x}, {cursor.y})
                   </span>
                 </div>
@@ -774,8 +781,8 @@ function DotrBottomInspector({
 
                 <div className="flex h-7 min-w-0 items-center gap-1.5 sm:col-span-2 sm:h-9 lg:h-[42px]">
                   <span className="inline-block size-7 shrink-0 dotr-icon-slot sm:size-9 lg:size-[42px]" aria-hidden />
-                  <div className="flex h-full min-w-0 flex-1 items-center px-2.5 dotr-bevel-crimson sm:px-3.5">
-                    <span className="truncate font-sans text-xs font-bold text-white/90 dotr-text-shadow sm:text-sm lg:text-base">
+                  <div className="flex h-full min-w-0 flex-1 items-center px-2.5 dotr-theme-accent-bevel sm:px-3.5">
+                    <span className="truncate font-sans text-xs font-bold text-white/95 dotr-text-shadow sm:text-sm lg:text-base">
                       {terrainNote(terrain.type)}
                     </span>
                   </div>
@@ -785,13 +792,13 @@ function DotrBottomInspector({
           </div>
         </div>
 
-        {/* RIGHT BOX: Ornate Gold & Crimson Continuously Rotating 3D Terrain Window + Black Nameplate */}
+        {/* RIGHT BOX: Ornate Gold & Rose-Themed Continuously Rotating 3D Terrain Window + Nameplate */}
         <button
           type="button"
           onClick={inspectCursorTile}
           aria-label={`${terrainLabel} terrain: details`}
           title={`${terrainLabel} (${terrain.name}): ${terrainNote(terrain.type)}`}
-          className="pointer-events-auto relative flex h-[6.5rem] w-[4.85rem] shrink-0 cursor-pointer flex-col justify-between dotr-crimson-surface transition-transform hover:brightness-110 active:scale-95 sm:h-[9.2rem] sm:w-[7.25rem] lg:h-[10.25rem] lg:w-[8.25rem]"
+          className="pointer-events-auto relative flex h-[6.5rem] w-[4.85rem] shrink-0 cursor-pointer flex-col justify-between dotr-theme-surface transition-transform hover:brightness-110 active:scale-95 sm:h-[9.2rem] sm:w-[7.25rem] lg:h-[10.25rem] lg:w-[8.25rem]"
         >
           <img
             src={crestArchMdUrl}
@@ -807,9 +814,9 @@ function DotrBottomInspector({
             <SpinningTerrainTile textureUrl={terrain.textureUrl} className="w-[64%]" />
           </div>
 
-          {/* Black Bottom Nameplate ("MEADOW", "FOREST", "SEA", etc.) */}
-          <span className="relative z-10 mx-[5px] mb-[5px] flex h-4 items-center justify-center border-t border-amber-500/60 bg-black px-1 sm:mx-[7px] sm:mb-[7px] sm:h-6">
-            <span className="inline-block origin-center scale-x-90 truncate font-sans text-[10px] font-extrabold uppercase tracking-[0.14em] text-white sm:text-[15px]">
+          {/* Bottom Terrain Nameplate ("MEADOW", "FOREST", "SEA", etc.) */}
+          <span className="relative z-10 mx-[5px] mb-[5px] flex h-4 items-center justify-center px-1 dotr-terrain-plate sm:mx-[7px] sm:mb-[7px] sm:h-6">
+            <span className="inline-block origin-center scale-x-90 truncate font-sans text-[10px] font-extrabold uppercase tracking-[0.14em] text-white dotr-text-shadow sm:text-[15px]">
               {terrainLabel}
             </span>
           </span>
@@ -862,40 +869,39 @@ export function ActionBar() {
   // From sm up the log follows `wide` (an upright tablet shows these tools too).
   const smUp = typeof window !== "undefined" && window.matchMedia("(min-width: 640px)").matches;
   const shown = smUp ? logWide : logOpen;
+  // One row: chat on the left of End turn, the mic on its right.
   const phoneTools = (
-    <>
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          onClick={() => (smUp ? setWideOpen(!logWide) : useLogOpen.setState({ open: !logOpen }))}
-          className="flex size-10 shrink-0 items-center justify-center border border-amber-500/45 bg-black/80 text-base leading-none text-amber-100 active:border-amber-300"
-          aria-label={shown ? (replaying ? "Hide the log" : "Hide the log and chat") : (replaying ? "Show the log" : "Show the log and chat")}
-        >
-          {shown ? "✕" : replaying ? "📜" : "💬"}
-        </button>
-        {!replaying && <VoiceButton className="pointer-events-auto !border-amber-500/45" />}
-      </div>
+    <div className="flex w-full items-center justify-center gap-2">
+      <button
+        type="button"
+        onClick={() => (smUp ? setWideOpen(!logWide) : useLogOpen.setState({ open: !logOpen }))}
+        className="flex size-10 shrink-0 items-center justify-center border border-amber-500/45 bg-black/80 text-base leading-none text-amber-100 active:border-amber-300"
+        aria-label={shown ? (replaying ? "Hide the log" : "Hide the log and chat") : (replaying ? "Show the log" : "Show the log and chat")}
+      >
+        {shown ? "✕" : replaying ? "📜" : "💬"}
+      </button>
       {myTurn && !knockedOut && (
         <button
           type="button"
           onClick={() => press("END_TURN")}
           disabled={busy}
-          className="flex h-11 w-full max-w-[11rem] items-center justify-center border border-amber-400/80 bg-[linear-gradient(180deg,#175036,#0a2619)] px-3 font-sans text-sm font-extrabold tracking-wide text-emerald-100 shadow-sm shadow-black/80 dotr-text-shadow active:brightness-125 disabled:opacity-50"
+          className="flex h-11 min-w-0 max-w-[11rem] flex-1 items-center justify-center border px-3 font-sans text-sm font-extrabold tracking-wide text-white shadow-sm shadow-black/80 dotr-theme-action-bevel dotr-text-shadow active:brightness-125 disabled:opacity-50"
         >
           End turn
         </button>
       )}
-    </>
+      {!replaying && <VoiceButton className="pointer-events-auto shrink-0 !border-amber-500/45" />}
+    </div>
   );
 
-  // While Hand or Graveyard modal sits over the board, keep a compact crimson-and-gold command bar.
+  // While Hand or Graveyard modal sits over the board, keep a compact Rose-themed command bar.
   if (mode.kind === "hand" || mode.kind === "grave") {
     // Phones: two columns, so four actions make a 2x2 grid.
     const columns = Math.min(hints.length, 2);
     return (
       <div
         ref={trackBarHeight}
-        className={`absolute inset-x-[max(0.375rem,env(safe-area-inset-left))] bottom-(--hud-bottom) z-40 mx-auto grid grid-cols-(--cols) gap-1.5 border border-amber-500/60 p-1.5 font-sans text-[11px] font-bold text-white dotr-crimson-surface transition-opacity sm:max-w-2xl sm:flex sm:flex-wrap sm:justify-center sm:gap-1.5 sm:text-xs ${
+        className={`absolute inset-x-[max(0.375rem,env(safe-area-inset-left))] bottom-(--hud-bottom) z-40 mx-auto grid grid-cols-(--cols) gap-1.5 border border-amber-500/60 p-1.5 font-sans text-[11px] font-bold text-white dotr-theme-surface transition-opacity sm:max-w-2xl sm:flex sm:flex-wrap sm:justify-center sm:gap-1.5 sm:text-xs ${
           busy ? "opacity-50" : ""
         }`}
         style={{ "--cols": `repeat(${columns}, minmax(0, 1fr))` } as React.CSSProperties}
@@ -923,7 +929,7 @@ export function ActionBar() {
 
   const commandRow = knockedOut ? (
     <>
-      <span className="font-sans text-[11px] font-bold tracking-wide text-amber-200/85 dotr-text-shadow">
+      <span className="font-sans text-[11px] font-bold tracking-wide dotr-hud-stat-text">
         Out of the duel · Spectating until it ends
       </span>
       <div className="ml-auto flex shrink-0 items-center gap-1 stacked:hidden">{headerTools}</div>
@@ -964,7 +970,7 @@ export function ActionBar() {
             type="button"
             onClick={() => press("END_TURN")}
             disabled={busy}
-            className="flex h-[22px] shrink-0 items-center justify-center gap-1 whitespace-nowrap border border-amber-400/80 bg-[linear-gradient(180deg,#175036,#0a2619)] px-2 font-sans text-[10px] font-extrabold tracking-wide text-emerald-100 shadow-sm shadow-black/80 dotr-text-shadow hover:brightness-125 active:brightness-110 disabled:opacity-50 sm:h-[25px] sm:px-3 sm:text-[11px]"
+            className="flex h-[22px] shrink-0 items-center justify-center gap-1 whitespace-nowrap border px-2 font-sans text-[10px] font-extrabold tracking-wide text-white shadow-sm shadow-black/80 dotr-theme-action-bevel dotr-text-shadow hover:brightness-125 active:brightness-110 disabled:opacity-50 sm:h-[25px] sm:px-3 sm:text-[11px]"
           >
             {device !== "gamepad" && (
               <kbd className="border border-emerald-300/30 bg-black/55 px-1 py-px font-mono text-[9px] font-bold leading-none text-emerald-200 pointer-coarse:hidden max-lg:hidden">
@@ -1021,6 +1027,7 @@ export function HandView() {
   const seat = useGameStore((s) => s.seat);
   const watch = useGameStore((s) => s.watch);
   const players = useGameStore((s) => s.players);
+  const room = useGameStore((s) => s.room);
   if (mode.kind !== "hand" || !view) return null;
   const hand = visibleHand(view, seat, watch, handSeat);
   const owner = handOwner(view, seat, watch, handSeat);
@@ -1042,7 +1049,7 @@ export function HandView() {
   const nameOf = (id: number) => catalogCard(hand.find((c) => c.id === id)?.num ?? HIDDEN_NUM)?.name ?? "?";
 
   return (
-    <div className="absolute inset-x-0 bottom-[calc(var(--bar-h)+var(--hud-bottom))] z-40 flex flex-col items-center gap-2 bg-gradient-to-t from-black via-black/90 to-transparent px-2 pb-3 pt-6 font-mono text-xs text-white [@media(max-height:500px)]:pt-4">
+    <div data-rose={roseOf(room, view, owner)} className="absolute inset-x-0 bottom-[calc(var(--bar-h)+var(--hud-bottom))] z-40 flex flex-col items-center gap-2 bg-gradient-to-t from-black via-black/90 to-transparent px-2 pb-3 pt-6 font-sans text-xs text-white [@media(max-height:500px)]:pt-4">
       <div className="flex w-full max-w-3xl items-end justify-center gap-1 sm:gap-2">
         {hand.map((card, index) => {
           const def = catalogCard(card.num);
@@ -1054,9 +1061,9 @@ export function HandView() {
               onClick={() => pointHand(index)}
               className={`relative min-w-0 max-w-36 flex-1 basis-0 transition-transform [@media(max-height:500px)]:max-w-20 ${index === handIndex ? "-translate-y-4" : "opacity-80"}`}
             >
-              <CardFace num={card.num} rarity={card.rarity} className={`w-full ${index === handIndex ? "ring-4 ring-yellow-400" : partners.has(card.id) ? "ring-4 ring-fuchsia-400" : ""} ${picked ? "ring-4 ring-emerald-400" : ""} ${tooCostly ? "grayscale" : ""}`} />
+              <CardFace num={card.num} rarity={card.rarity} className={`w-full ${index === handIndex ? "ring-4 ring-amber-300 shadow-[0_0_14px_rgba(255,214,102,0.75)]" : partners.has(card.id) ? "ring-4 ring-fuchsia-400" : ""} ${picked ? "ring-4 ring-emerald-400" : ""} ${tooCostly ? "grayscale" : ""}`} />
               {picked && <FuseBadge order={mode.picked.indexOf(card.id) + 1} />}
-              {tooCostly && <span className="absolute inset-x-0 bottom-1 mx-auto w-fit bg-black/80 px-1 text-[10px] text-red-300">needs ★{def?.level}</span>}
+              {tooCostly && <span className="absolute inset-x-0 bottom-1 mx-auto w-fit border border-[#d4af52]/80 px-1.5 py-px text-[10px] font-extrabold text-white dotr-bevel-crimson dotr-text-shadow">needs ★{def?.level}</span>}
               {fusable.has(card.id) && !picked && <span className="absolute -top-2 left-0 bg-fuchsia-500 px-1 text-[10px] font-bold text-black" title="Fuses with something in reach">⚗</span>}
               {partners.has(card.id) && (
                 <span className="absolute inset-x-0 top-1/3 mx-auto w-fit max-w-full truncate bg-fuchsia-950/90 px-1 text-[10px] text-fuchsia-100 ring-1 ring-fuchsia-400">
@@ -1077,22 +1084,32 @@ export function HandView() {
         </ul>
       )}
       {watching && view.reveal && (
-        <div className="flex flex-wrap items-center justify-center gap-1">
+        <div className="flex flex-wrap items-center justify-center gap-1.5">
           {view.reveal.hands.map((h, i) => (
-            <button
+            <DotrStoneButton
               key={i}
+              compact
+              tone={i === owner ? "gold" : "blue"}
               onClick={() => showHandOf(i)}
               aria-pressed={i === owner}
-              className={`border px-2 py-1 pointer-coarse:min-h-9 ${i === owner ? "border-sky-300 bg-sky-800/90 text-white" : "border-white/20 bg-black/70 text-white/70 hover:border-sky-300"}`}
+              className={`text-[11px] font-extrabold ${i === owner ? "" : "opacity-75"}`}
             >
-              {players[i]?.name || `Seat ${i + 1}`} ({h.length})
-            </button>
+              <span className="dotr-text-shadow">{players[i]?.name || `Seat ${i + 1}`} ({h.length})</span>
+            </DotrStoneButton>
           ))}
         </div>
       )}
-      {watching && view.reveal && hand.length === 0 && <p className="text-white/60">{ownerName}'s hand is empty.</p>}
-      {watching && !view.reveal && <p className="text-sky-200">You are watching: this is the hand of the duelist you are spectating.</p>}
-      <p className="text-white/50">★ {seatView?.stars} summoning stars · {seatView?.playsLeft ? "1 card may be played this turn" : "no card play left this turn"}</p>
+      {watching && view.reveal && hand.length === 0 && <p className="font-bold text-white/70 dotr-text-shadow">{ownerName}'s hand is empty.</p>}
+      {watching && !view.reveal && <p className="font-bold text-white/80 dotr-text-shadow">You are watching: this is the hand of the duelist you are spectating.</p>}
+      {/* The summoning stars, on a gold-framed plaque like the HUD's counters. */}
+      <div className="relative flex items-center gap-2 px-4 py-1.5 dotr-theme-surface">
+        <OrnateGoldFrame borderPx={6} />
+        <img src={iconStarsUrl} alt="Summoning stars" draggable={false} className="relative z-10 size-4 shrink-0 sm:size-5" />
+        <span className="relative z-10 text-sm font-extrabold tabular-nums dotr-hud-stat-text sm:text-base">{seatView?.stars}</span>
+        <span className="relative z-10 text-[11px] font-bold text-white/85 dotr-text-shadow sm:text-xs">
+          {seatView?.playsLeft ? "1 card may be played this turn" : "no card play left this turn"}
+        </span>
+      </div>
     </div>
   );
 }
@@ -1130,34 +1147,56 @@ export function GraveyardView({ inline = false }: { inline?: boolean; }) {
 
   return (
     // `inline`: a phone controller's, filling its screen in place of the d-pad, scrolled and tapped by touch.
-    <div className={inline
-      ? "flex min-h-0 flex-1 flex-col items-center gap-2 border border-white/15 bg-black/60 px-2 pb-3 pt-3 font-mono text-xs text-white"
-      : "absolute inset-x-0 bottom-[calc(var(--bar-h)+var(--hud-bottom))] z-50 flex flex-col items-center gap-2 bg-gradient-to-t from-black via-black/95 to-black/70 px-2 pb-3 pt-4 font-mono text-xs text-white"}>
-      {choosing ? <p className="font-bold text-yellow-200">{pending.prompt}</p> : <p className="font-bold text-white/80">Graveyard</p>}
-      <div className="flex max-w-full gap-1 overflow-x-auto [scrollbar-width:none]">
+    <div data-rose={roseOf(room, view, shown)} className={inline
+      ? "relative flex min-h-0 flex-1 flex-col items-center gap-2 px-3 pb-4 pt-4 font-sans text-xs text-white dotr-theme-surface"
+      : "absolute inset-x-[max(0.375rem,env(safe-area-inset-left))] bottom-[calc(var(--bar-h)+var(--hud-bottom)+0.375rem)] z-50 mx-auto flex max-w-3xl flex-col items-center gap-2 px-3 pb-4 pt-4 font-sans text-xs text-white dotr-theme-surface sm:px-4"}>
+      <OrnateGoldFrame borderPx={8} />
+      <div className="relative z-10 flex w-full items-center justify-center gap-2">
+        {choosing
+          ? <p className="text-center text-sm font-extrabold text-white dotr-text-shadow">{pending.prompt}</p>
+          : <p className="text-base tracking-[0.18em] dotr-gold-digits sm:text-lg">GRAVEYARD</p>}
+      </div>
+      {/* One stone banner per seat, with its rose; the shown graveyard is the gold one. */}
+      <div className="relative z-10 flex max-w-full items-center gap-1.5 overflow-x-auto px-0.5 py-0.5 [scrollbar-width:none]">
         {view.seats.map((s) => {
           const firstOption = options.findIndex((o) => o.from === s.index);
           const disabled = choosing && firstOption < 0;
           return (
-            <button
+            <DotrStoneButton
               key={s.index}
+              compact
+              tone={s.index === shown ? "gold" : ({ red: "crimson", white: "blue", green: "green" } as const)[roseOf(room, view, s.index)]}
               disabled={disabled}
+              aria-pressed={s.index === shown}
               onClick={() => (choosing ? selectChoice(firstOption) : pointGraveyard(s.index))}
-              className={`shrink-0 border px-3 py-1 pointer-coarse:py-2 ${s.index === shown ? "border-yellow-400 bg-yellow-900/50" : "border-white/20 bg-black/60 hover:border-white/50"} ${disabled ? "opacity-30" : ""}`}
+              className={`shrink-0 ${s.index === shown ? "" : "opacity-75"}`}
             >
-              {room?.seats[s.index]?.name || `Seat ${s.index + 1}`}{s.index === seat && " (you)"} · {s.graveyard.length}
-            </button>
+              <span className="flex items-center gap-1.5 text-[11px] font-extrabold dotr-text-shadow sm:text-xs">
+                <DotrRoseCrest rose={roseOf(room, view, s.index)} className="size-4" />
+                {room?.seats[s.index]?.name || `Seat ${s.index + 1}`}{s.index === seat && " (you)"}
+                <img src={iconGraveUrl} alt="" aria-hidden draggable={false} className="size-3.5" />
+                {s.graveyard.length}
+              </span>
+            </DotrStoneButton>
           );
         })}
-        {!choosing && <button onClick={() => press("CANCEL")} className="shrink-0 border border-white/20 bg-black/60 px-3 py-1 hover:border-white/50 pointer-coarse:py-2">✕</button>}
+        {!choosing && (
+          <DotrStoneButton compact tone="crimson" onClick={() => press("CANCEL")} aria-label="Close the graveyard" className="shrink-0">
+            <span className="text-xs font-extrabold dotr-text-shadow">✕</span>
+          </DotrStoneButton>
+        )}
       </div>
-      <div className="max-w-xl text-center">{current !== undefined && <CardText num={current} />}</div>
+      {current !== undefined && (
+        <div className="relative z-10 w-full max-w-xl border border-[#d4af52]/70 px-2.5 py-1.5 text-center dotr-theme-bevel">
+          <CardText num={current} />
+        </div>
+      )}
       {total === 0 ? (
-        <p className="py-6 text-white/50">Empty.</p>
+        <p className="relative z-10 py-6 font-bold text-white/70 dotr-text-shadow">Empty.</p>
       ) : (
         <div className={inline
-          ? "grid min-h-0 w-full flex-1 grid-cols-4 content-start gap-1.5 overflow-y-auto overscroll-contain p-1"
-          : "grid max-h-[40dvh] w-full max-w-3xl grid-cols-5 gap-1.5 overflow-y-auto p-1 sm:grid-cols-7 md:grid-cols-8 [@media(max-height:500px)]:max-h-[28dvh] [@media(max-height:500px)]:grid-cols-10"}>
+          ? "relative z-10 grid min-h-0 w-full flex-1 grid-cols-4 content-start gap-1.5 overflow-y-auto overscroll-contain border border-black/80 bg-black/45 p-1.5 shadow-[inset_0_2px_6px_rgba(0,0,0,0.8)]"
+          : "relative z-10 grid max-h-[40dvh] w-full grid-cols-5 gap-1.5 overflow-y-auto border border-black/80 bg-black/45 p-1.5 shadow-[inset_0_2px_6px_rgba(0,0,0,0.8)] sm:grid-cols-7 md:grid-cols-8 [@media(max-height:500px)]:max-h-[28dvh] [@media(max-height:500px)]:grid-cols-10"}>
           {cards.map((num, index) => {
             const choice = choosing ? optionAt(index) : -1;
             const off = choosing && choice < 0;
@@ -1167,7 +1206,7 @@ export function GraveyardView({ inline = false }: { inline?: boolean; }) {
                 ref={index === selected ? selectedRef : undefined}
                 disabled={off}
                 onClick={() => (choosing ? (choice === choiceIndex ? press("CONFIRM") : selectChoice(choice)) : pointGraveCard(index))}
-                className={`relative ${index === selected ? "ring-4 ring-yellow-400" : ""} ${off ? "opacity-30 grayscale" : ""}`}
+                className={`relative ${index === selected ? "z-10 ring-4 ring-amber-300 shadow-[0_0_14px_rgba(255,214,102,0.75)]" : ""} ${off ? "opacity-30 grayscale" : ""}`}
               >
                 <CardFace num={num} rarity={graveRarity(view, shown, total - 1 - index)} className="w-full" />
               </button>
@@ -1176,11 +1215,11 @@ export function GraveyardView({ inline = false }: { inline?: boolean; }) {
         </div>
       )}
       {choosing && current !== undefined && (
-        <button onClick={() => press("CONFIRM")} className="bg-yellow-500 px-4 py-1.5 font-bold text-black hover:bg-yellow-400 pointer-coarse:min-h-11">
-          Revive {catalogCard(current)?.name ?? "this card"}
-        </button>
+        <DotrStoneButton tone="gold" onClick={() => press("CONFIRM")} className="relative z-10">
+          <span className="text-sm font-extrabold dotr-text-shadow">Revive {catalogCard(current)?.name ?? "this card"}</span>
+        </DotrStoneButton>
       )}
-      {!choosing && <p className="text-white/40">Newest first · tap a card twice to inspect it</p>}
+      {!choosing && <p className="relative z-10 text-[11px] font-bold text-white/70 dotr-text-shadow">Newest first · tap a card twice to inspect it</p>}
     </div>
   );
 }
@@ -1202,12 +1241,51 @@ export function ChoiceDialog() {
   }
   // Reviving is chosen in the graveyard view.
   if (isGraveChoice(pending)) return null;
+  const options = pending.options ?? [];
+
+  // Picking a card on the field: the board stays in view, the options are lit
+  // on it (see ChoiceSquares in GameBoard), and this strip at the bottom names
+  // them. A first tap highlights a card, on the field and here; a second tap,
+  // or Confirm, chooses it. Tapping the lit cards on the board works too.
+  if (options.length > 0 && options.every((o) => o.x !== undefined && o.y !== undefined)) {
+    const current = options[choiceIndex];
+    return (
+      <div className="pointer-events-none absolute inset-x-0 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-50 flex justify-center px-2 font-mono text-sm text-white">
+        <div className="pointer-events-auto w-[min(96vw,40rem)] border border-yellow-500/70 bg-zinc-900/95 p-3 shadow-[0_0_24px_rgba(0,0,0,0.8)]">
+          <p className="font-bold text-yellow-200">{pending.prompt}</p>
+          <p className="mb-2 text-[11px] text-white/60">Tap a card here or on the field to light it up, then confirm.</p>
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {options.map((option, index) => (
+              <button
+                key={index}
+                type="button"
+                onClick={() => (index === choiceIndex ? press("CONFIRM") : selectChoice(index))}
+                className={`w-20 shrink-0 border p-1 text-left text-[10px] leading-tight sm:w-24 ${index === choiceIndex ? "border-yellow-400 bg-yellow-900/50 ring-2 ring-yellow-400" : "border-white/15 hover:border-white/50"}`}
+              >
+                <CardFace num={option.num ?? HIDDEN_NUM} className="mb-1 w-full" />
+                {option.label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            disabled={!current}
+            onClick={() => press("CONFIRM")}
+            className="mt-2 h-10 w-full border border-yellow-400 bg-yellow-600/80 font-bold text-black hover:bg-yellow-500 disabled:opacity-40"
+          >
+            Confirm{current ? `: ${current.label}` : ""}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/70 font-mono text-sm text-white">
       <div className="max-h-[80dvh] w-[min(92vw,34rem)] overflow-y-auto border border-yellow-500/60 bg-zinc-900 p-4">
         <p className="mb-3 font-bold text-yellow-200">{pending.prompt}</p>
         <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-          {(pending.options ?? []).map((option, index) => (
+          {options.map((option, index) => (
             <button
               key={index}
               onClick={() => pointChoice(index)}
@@ -1500,7 +1578,7 @@ export function GameOver({ onLeave }: { onLeave: () => void; }) {
     view.seats[perspective];
   const portrait = shown && shown.leaderNum >= 0 && catalogCard(shown.leaderNum)
     ? cardArt(shown.leaderNum).art
-    : ROSE_EMBLEMS[(shown?.team ?? 0) % ROSE_EMBLEMS.length];
+    : ROSE_EMBLEM[roseOf(room, view, shown?.index ?? 0)];
   const rounds = view.round ?? view.turnCount;
   const history = sandbox?.history;
   const cursor = history?.cursor ?? -1;

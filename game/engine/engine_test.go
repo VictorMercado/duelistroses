@@ -1563,3 +1563,33 @@ func TestSpellsEatSpellsAndTraps(t *testing.T) {
 	put(g, 1, 1, 0, 1, false)
 	refuse(t, g, 0, Action{Type: ActMove, CardID: spell.ID, X: 0, Y: 1})
 }
+
+// A card played onto the player's own spell or trap that cannot merge with it
+// replaces it, alone or as a fusion of several marked cards.
+func TestSummonReplacesOwnSpell(t *testing.T) {
+	for _, under := range []int{20, 30} {
+		for _, hand := range [][]int{{1}, {1, 2}, {1, 2, 4}} {
+			g := duel(t, 1, 2, 4)
+			s := g.Seats[0]
+			s.Stars = 10
+			old := put(g, under, 0, 0, -2, true)
+			var ids []int
+			for _, n := range hand {
+				c := g.newCard(n, 0)
+				s.Hand = append(s.Hand, c)
+				ids = append(ids, c.ID)
+			}
+			must(t, g, 0, Action{Type: ActSummon, CardIDs: ids, X: 0, Y: -2})
+			got := g.Board[Pos{0, -2}]
+			if got == nil || got == old || !got.Def.IsMonster() || old.OnBoard {
+				t.Fatalf("under %d, hand %v: board %+v", under, hand, got)
+			}
+			// The chain starts from the card on the field, which was face down.
+			for _, e := range g.TakeEvents() {
+				if e.Type == "fusionChain" && (len(e.Steps) != len(hand) || e.Steps[0].Base != under || !e.Steps[0].Board || !e.Steps[0].FaceDown) {
+					t.Fatalf("under %d, hand %v: chain %+v", under, hand, e.Steps)
+				}
+			}
+		}
+	}
+}

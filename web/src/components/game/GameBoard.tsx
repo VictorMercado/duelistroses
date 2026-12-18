@@ -39,7 +39,8 @@ import PowerSurge from "./PowerSurge";
 import SpyMarks from "./SpyMarks";
 import { useFusionStore } from "@/stores/fusionStore";
 import { endShift, useStageStore, type TerrainShift } from "@/stores/stageStore";
-import { ASSET_URL, ROSE_EMBLEMS, SEAT_COLORS } from "@/const";
+import { ASSET_URL, SEAT_COLORS } from "@/const";
+import { ROSE_EMBLEM } from "@/game/rose";
 import { selectPerspective, useGameStore } from "@/stores/gameStore";
 import { useUIStore } from "@/stores/uiStore";
 import { useMenuStore } from "@/stores/menuStore";
@@ -59,7 +60,7 @@ const TERRAINS = ["normal", "sogen", "forest", "wasteland", "mountain", "umi", "
 const BUILT_3D = ["labyrinth", "toon", "forest"];
 const TERRAIN_URLS = Object.fromEntries(TERRAINS.map((name) => [name, `${ASSET_URL}/terrains/${BUILT_3D.includes(name) ? `${name}_3d` : name}.png`]));
 const reducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-const EMBLEMS = ROSE_EMBLEMS;
+const EMBLEMS = Object.values(ROSE_EMBLEM);
 // Fetched as soon as the board's code loads, so neither the leaders on the
 // board nor the battle overlay's rose waits on them (the overlay's <img> reads
 // the same cached file).
@@ -804,7 +805,33 @@ function Highlights() {
   return (
     <>
       <SelectionSquares view={view} seat={seat} sel={selectionOf(view, seat, mode)} />
+      <ChoiceSquares view={view} />
       <Square p={cursor} color="#ffffff" opacity={0.4} z={0.4} />
+    </>
+  );
+}
+
+/**
+ * While we choose a card on the field (Change of Heart, an absorb...): every
+ * option's square in dim gold, the one highlighted in bright gold, lifted
+ * over the card standing there so it shows on top of it.
+ */
+function ChoiceSquares({ view }: { view: GameView; }) {
+  const seat = useGameStore((s) => s.seat);
+  const choiceIndex = useInteraction((s) => s.choiceIndex);
+  const pending = view.pending;
+  if (!pending || pending.seat !== seat) return null;
+  return (
+    <>
+      {(pending.options ?? []).map((o, i) => o.x === undefined || o.y === undefined ? null : (
+        <Square
+          key={i}
+          p={{ x: o.x, y: o.y }}
+          color="#facc15"
+          opacity={i === choiceIndex ? 0.75 : 0.28}
+          z={0.42 + liftAt(view, o.x, o.y)}
+        />
+      ))}
     </>
   );
 }

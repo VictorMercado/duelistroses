@@ -12,8 +12,10 @@ import { useMayDisplay } from "@/game/arenaDisplay";
 import { AdminRevealSection, SurrenderButton, useCanSurrender } from "@/components/ui/GameOverlays";
 import TestTools from "@/components/ui/TestTools";
 import { selectCanPause } from "@/stores/gameStore";
-import { useSessionStore } from "@/stores/sessionStore";
+import { useActiveRose, useSessionStore } from "@/stores/sessionStore";
 import { useReplaying } from "@/net/replay";
+import { chooseRose, type RoseTeam } from "@/net/api";
+import { DotrRoseCrest } from "@/components/ui/DotrKit";
 
 type ControlPanelProps = MusicControls & {
   controlsRef: React.RefObject<any>;
@@ -125,8 +127,59 @@ export default function ControlPanel({
 
 
   // --- Render Content ---
+  const token = useSessionStore((s) => s.token);
+  const user = useSessionStore((s) => s.user);
+  const setSession = useSessionStore((s) => s.setSession);
+  const activeRose = useActiveRose();
+  const [roseSaving, setRoseSaving] = useState(false);
+
+  const switchRose = async (rose: RoseTeam) => {
+    if (!token || !user || roseSaving || user.rose === rose) return;
+    setRoseSaving(true);
+    try {
+      const res = await chooseRose(token, rose);
+      setSession(res.token, res.user);
+    } catch {
+      // ignore transient offline error
+    } finally {
+      setRoseSaving(false);
+    }
+  };
+
   const renderControlsTab = () => (
     <div className="space-y-4">
+      {token && user && (
+        <div className="space-y-2 border border-white/15 bg-black/50 p-3">
+          <p className="text-xs font-bold uppercase tracking-wider text-yellow-400">Rose Allegiance &amp; HUD Theme</p>
+          <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Rose Allegiance">
+            {([
+              { id: "red", label: "Red Rose" },
+              { id: "white", label: "White Rose" },
+              { id: "green", label: "Green Rose" },
+            ] as const).map((r) => {
+              const on = activeRose === r.id;
+              return (
+                <button
+                  key={r.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  disabled={roseSaving}
+                  onClick={() => void switchRose(r.id)}
+                  className={`flex flex-col items-center gap-1 border p-2 text-xs font-bold transition-all ${
+                    on
+                      ? "border-amber-300 bg-amber-400/15 text-amber-200 ring-1 ring-amber-300/70"
+                      : "border-white/15 bg-black/40 text-white/75 hover:border-white/45"
+                  }`}
+                >
+                  <DotrRoseCrest rose={r.id} className="size-8" />
+                  <span>{r.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
       <div className="text-sm text-gray-400 p-2 bg-black/40 border border-white/10">
         <p className="pointer-coarse:hidden">Use W, A, S, D to move board cursor</p>
         <p className="hidden pointer-coarse:block">Tap a piece to pick it up, then tap where it goes. Drag to pan the board.</p>

@@ -29,14 +29,14 @@ export default function RoomPeople({ room, models, llm, defaultModel }: { room: 
   return (
     <DotrPanel as="aside" crown="arch" borderPx={12} className="flex flex-col gap-3 p-4 text-sm lg:sticky lg:top-4 lg:w-72 lg:shrink-0" aria-label="People in this room">
       <div>
-        <p className="font-['UtopiaStd',Georgia,serif] text-base font-bold uppercase tracking-[0.08em] dotr-gold-digits">
+        <p className="font-['UtopiaStd',Georgia,serif] text-base font-bold uppercase tracking-[0.08em] dotr-theme-heading">
           In This Room · {people.length + bots.length}
         </p>
         <div className="mt-1.5 dotr-gold-rule" />
       </div>
 
       <Group title="Players">
-        {players.length + bots.length === 0 && <p className="text-xs text-white/40">Nobody has sat down yet.</p>}
+        {players.length + bots.length === 0 && <p className="text-xs dotr-muted-text">Nobody has sat down yet.</p>}
         {room.seats.filter((s) => !s.open).map((s) => {
           if (s.kind === "bot") {
             const key = `seat:${s.index}`;
@@ -57,7 +57,7 @@ export default function RoomPeople({ room, models, llm, defaultModel }: { room: 
       </Group>
 
       <Group title={`Watching · ${watching.length}`}>
-        {watching.length === 0 && <p className="text-xs text-white/40">Nobody is watching.</p>}
+        {watching.length === 0 && <p className="text-xs dotr-muted-text">Nobody is watching.</p>}
         {watching.map((p) => (
           <PersonRow key={p.cid} person={p} me={p.userId === userId} host={host} room={room} open={open === `cid:${p.cid}`} onGear={() => toggle(`cid:${p.cid}`)} onDone={() => setOpen(null)} />
         ))}
@@ -69,7 +69,7 @@ export default function RoomPeople({ room, models, llm, defaultModel }: { room: 
 function Group({ title, children }: { title: string; children: ReactNode; }) {
   return (
     <div className="flex flex-col gap-1">
-      <p className="font-['UtopiaStd',Georgia,serif] text-[11px] font-bold uppercase tracking-[0.1em] text-amber-200/70">{title}</p>
+      <p className="font-['UtopiaStd',Georgia,serif] text-[11px] font-bold uppercase tracking-[0.1em] dotr-label-text">{title}</p>
       {children}
     </div>
   );
@@ -80,12 +80,12 @@ function Row({ color, name, badges, note, gear, open, children }: {
   gear?: () => void; open?: boolean; children?: ReactNode;
 }) {
   return (
-    <div className="border-t border-amber-500/20 py-1">
+    <div className="border-t py-1 dotr-divider">
       <div className="flex min-h-9 items-center gap-2">
         <span className="size-2 shrink-0 rotate-45" style={{ background: color ?? "#d0d7de" }} aria-hidden />
         <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-1 truncate text-amber-50">{name}{badges}</span>
-          {note && <span className="block truncate text-[10px] text-amber-100/50">{note}</span>}
+          <span className="flex items-center gap-1 truncate font-medium dotr-body-text">{name}{badges}</span>
+          {note && <span className="block truncate text-[10px] dotr-muted-text">{note}</span>}
         </span>
         {gear && (
           <button
@@ -93,7 +93,7 @@ function Row({ color, name, badges, note, gear, open, children }: {
             aria-expanded={open}
             aria-label={`Settings for ${typeof name === "string" ? name : "this person"}`}
             title="Settings"
-            className={`flex size-8 shrink-0 items-center justify-center border pointer-coarse:size-10 ${open ? "dotr-bevel-crimson border-amber-300" : "dotr-plaque-btn"}`}
+            className={`flex size-8 shrink-0 items-center justify-center border pointer-coarse:size-10 ${open ? "dotr-theme-bevel border-amber-300 text-white" : "dotr-plaque-btn"}`}
           >
             ⚙
           </button>

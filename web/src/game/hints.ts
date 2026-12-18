@@ -28,7 +28,7 @@ export function hintsFor(mode: Mode, choosing: boolean, toDefense: boolean, myTu
     }
     case "leader": return [["CONFIRM", "Step / summon"], ["HAND", "Summon"], ["CANCEL", "Back"]];
     case "place": return [["CONFIRM", "Summon here"], ["CANCEL", "Back"]];
-    case "grave": return [["DOWN", "Next graveyard"], ["DETAILS", "Inspect"], ["CANCEL", "Close"]];
+    case "grave": return [["FLIP", "Next graveyard"], ["DETAILS", "Inspect"], ["CANCEL", "Close"]];
     case "hand": return mode.target
       ? [["CONFIRM", "Play"], ["UP", "Mark to fuse"], ["DETAILS", "Inspect"], ["CANCEL", "Back"]]
       : [["DETAILS", "Inspect"], ["CANCEL", "Close"]];

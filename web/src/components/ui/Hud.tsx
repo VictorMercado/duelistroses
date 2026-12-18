@@ -6,8 +6,9 @@ import { useReplaying } from "@/net/replay";
 import { useUIStore } from "@/stores/uiStore";
 import { reportInset, watchBox } from "@/stores/hudInsets";
 import { useSessionStore } from "@/stores/sessionStore";
+import { ROSE_EMBLEM, roseOf } from "@/game/rose";
 import MusicToggle, { type MusicToggleAudioProps } from "@/components/ui/MusicToggle";
-import { ROSE_EMBLEMS, SEAT_COLORS } from "@/const";
+import { SEAT_COLORS } from "@/const";
 import { canWatchFrom, inspectLeader, pointGraveyard, watchFrom } from "@/game/interaction";
 import { cardArt, catalogCard } from "@/game/catalog";
 import { OrnateGoldFrame, SwordDuelistFrame } from "./DotrKit";
@@ -93,7 +94,7 @@ function StatValue({ value }: { value: number | "??"; }) {
       : ["", String(Math.max(0, value))];
 
   return (
-    <span className="inline-flex items-center font-sans text-[12px] font-extrabold leading-none text-white dotr-text-shadow sm:text-[16px] lg:text-[19px]">
+    <span className={`inline-flex items-center font-sans text-[12px] font-extrabold leading-none sm:text-[16px] lg:text-[19px] dotr-hud-stat-text`}>
       <span className="inline-block w-2.5 text-center sm:w-3.5 lg:w-4">{c1}</span>
       <span className="inline-block w-2.5 text-center sm:w-3.5 lg:w-4">{c2}</span>
     </span>
@@ -174,15 +175,22 @@ function SeatPanel({ s, side }: { s: SeatView; side: "left" | "right"; }) {
   const monstersShown: number | "??" = unknownHidden > 0 ? "??" : monsters;
   const spellsShown: number | "??" = unknownHidden > 0 ? "??" : spells;
 
+  // Each panel wears its seat's rose in this duel (its player's, or the one
+  // picked for a computer player), whatever rose the viewer pledged to.
+  const seatRose = roseOf(room, view, s.index);
   const variant = friendly ? "player" : "enemy";
-  const bevelClass = friendly ? "dotr-bevel-teal" : "dotr-bevel-crimson";
+  const crestOverride: "enemy" | "player" = seatRose === "red" ? "enemy" : "player";
   const portraitOnLeft = side === "right";
   const lpDigits = String(Math.max(0, life.shown)).padStart(4, " ");
   const fullNameLabel = `${name}${mine ? " (you)" : ""}${seat < 0 && s.index === perspective ? " (watching)" : ""}${offlineHuman ? " · offline" : ""}`;
 
   return (
+    // display: contents, so the rose's colours (CSS variables) reach the panel without changing the layout.
+    <div data-rose={seatRose} className="contents">
     <SwordDuelistFrame
       variant={variant}
+      surfaceClass="dotr-theme-surface"
+      crestOverride={crestOverride}
       active={active}
       alive={s.alive}
       onClick={switchable ? (e) => { if (!(e.target as HTMLElement).closest("button")) watchFrom(s.index); } : undefined}
@@ -196,7 +204,7 @@ function SeatPanel({ s, side }: { s: SeatView; side: "left" | "right"; }) {
       <div className={`flex w-full items-stretch gap-1.5 sm:gap-2.5 lg:gap-3.5 ${portraitOnLeft ? "flex-row-reverse" : "flex-row"}`}>
         {/* Stats block: Beveled LP plaque on top, 3x2 counter grid below (Stars, Deck, Graveyard / Monsters, Spells) */}
         <div className="flex min-w-0 flex-1 flex-col justify-between">
-          <div className={`relative flex items-center justify-between px-1.5 py-0.5 sm:px-2.5 sm:py-1 lg:px-3.5 lg:py-1 ${bevelClass}`}>
+          <div className={`relative flex items-center justify-between px-1.5 py-0.5 sm:px-2.5 sm:py-1 lg:px-3.5 lg:py-1 dotr-theme-bevel`}>
             <img
               src={labelLpUrl}
               alt="LP"
@@ -287,7 +295,7 @@ function SeatPanel({ s, side }: { s: SeatView; side: "left" | "right"; }) {
             aria-label={leader ? `Deck leader: ${leader.name}` : `${name}'s emblem`}
           >
             <img
-              src={leader ? cardArt(s.leaderNum).art : ROSE_EMBLEMS[s.team % ROSE_EMBLEMS.length]}
+              src={leader ? cardArt(s.leaderNum).art : ROSE_EMBLEM[seatRose]}
               alt=""
               draggable={false}
               className="size-full object-cover"
@@ -310,9 +318,7 @@ function SeatPanel({ s, side }: { s: SeatView; side: "left" | "right"; }) {
           <div
             title={fullNameLabel}
             className={`flex h-[15px] w-full items-center justify-center gap-1 overflow-hidden border border-[#d4af52] px-1 shadow-[inset_0_1px_0_rgba(255,235,170,0.4),0_1px_2px_rgba(0,0,0,0.85)] sm:h-[18px] lg:h-[20px] ${
-              friendly
-                ? "bg-[linear-gradient(180deg,#12495a,#07232c)]"
-                : "bg-[linear-gradient(180deg,#5e120c,#310604)]"
+              "dotr-player-nameplate"
             }`}
           >
             <span
@@ -320,13 +326,14 @@ function SeatPanel({ s, side }: { s: SeatView; side: "left" | "right"; }) {
               style={{ backgroundColor: offlineHuman ? "#f87171" : SEAT_COLORS[s.index] }}
               aria-hidden
             />
-            <span className="truncate font-serif text-[9px] font-bold tracking-tight text-amber-50 dotr-text-shadow sm:text-[10px] lg:text-[11px]">
+            <span className="truncate font-serif text-[9px] font-bold tracking-tight sm:text-[10px] lg:text-[11px]">
               {name}
             </span>
           </div>
         </div>
       </div>
     </SwordDuelistFrame>
+    </div>
   );
 }
 
@@ -442,8 +449,10 @@ export default function Hud({ audio }: { audio?: MusicToggleAudioProps; } = {}) 
             <SeatRow seats={enemySide} side="left" />
           </div>
 
-          {/* Top-Center: the [ 9 9 ] turn counter, level with the top of the panels */}
-          <div className="pointer-events-auto mt-6 flex shrink-0 flex-col items-center gap-1.5 sm:mt-8 lg:mt-10">
+          {/* Top-Center: the [ 9 9 ] turn counter, level with the top of the panels.
+              Desktop puts the music control above it, at the top of the window. */}
+          <div className="pointer-events-auto mt-6 flex shrink-0 flex-col items-center gap-1.5 sm:mt-8 lg:mt-0">
+            {audio && <div className="hidden lg:block"><MusicToggle {...audio} style="dotr" /></div>}
             {pausable ? (
               <button
                 type="button"
@@ -492,8 +501,8 @@ export default function Hud({ audio }: { audio?: MusicToggleAudioProps; } = {}) 
           </div>
         </div>
 
-        {/* Under the panels: the music control centered on its own row, settings at the right */}
-        <div className="relative flex min-h-9 w-full items-center justify-center">
+        {/* Phones and tablets, under the panels: the music control centered on its own row, settings at the right */}
+        <div className="relative flex min-h-9 w-full items-center justify-center lg:hidden">
           {audio && <div className="pointer-events-auto"><MusicToggle {...audio} style="dotr" /></div>}
           <button
             type="button"

@@ -5,6 +5,7 @@ import {
   crestArchMdUrl,
   crestEnemyUrl,
   crestPlayerUrl,
+  crestRoseGreenUrl,
   crestRoseRedUrl,
   crestRoseWhiteUrl,
   crestStuddedWideUrl,
@@ -48,6 +49,8 @@ export function OrnateGoldFrame({
  */
 export function SwordDuelistFrame({
   variant,
+  surfaceClass,
+  crestOverride,
   active,
   alive = true,
   className = "",
@@ -60,6 +63,8 @@ export function SwordDuelistFrame({
   ariaLabel,
 }: {
   variant: "enemy" | "player";
+  surfaceClass?: string;
+  crestOverride?: "enemy" | "player";
   active: boolean;
   alive?: boolean;
   className?: string;
@@ -71,8 +76,9 @@ export function SwordDuelistFrame({
   title?: string;
   ariaLabel?: string;
 }) {
-  const surface = variant === "enemy" ? "dotr-crimson-surface" : "dotr-teal-surface";
-  const crest = variant === "enemy" ? crestEnemyUrl : crestPlayerUrl;
+  const surface = surfaceClass ?? (variant === "enemy" ? "dotr-crimson-surface" : "dotr-teal-surface");
+  const whichCrest = crestOverride ?? variant;
+  const crest = whichCrest === "enemy" ? crestEnemyUrl : crestPlayerUrl;
 
   return (
     <div
@@ -423,22 +429,85 @@ export function DotrPanel({
   );
 }
 
-/** Lancastrian Red Rose Shield or Yorkist White Rose Medallion in a gold-rimmed slot. */
+/** Lancastrian Red Rose Shield, Yorkist White Rose Medallion, or Order of the Green Rose Crest in a gold-rimmed slot. */
 export function DotrRoseCrest({
   team,
+  rose,
   className = "size-7",
 }: {
-  team: 0 | 1;
+  team?: 0 | 1 | 2;
+  rose?: "red" | "white" | "green";
   className?: string;
 }) {
+  const resolved: "red" | "white" | "green" =
+    rose ?? (team === 1 ? "white" : team === 2 ? "green" : "red");
+  const src =
+    resolved === "white"
+      ? crestRoseWhiteUrl
+      : resolved === "green"
+        ? crestRoseGreenUrl
+        : crestRoseRedUrl;
+  const alt =
+    resolved === "white"
+      ? "White Rose crest"
+      : resolved === "green"
+        ? "Green Rose crest"
+        : "Red Rose crest";
   return (
     <span className={`inline-flex shrink-0 overflow-hidden dotr-icon-slot ${className}`}>
       <img
-        src={team === 0 ? crestRoseRedUrl : crestRoseWhiteUrl}
-        alt={team === 0 ? "Red Rose crest" : "White Rose crest"}
+        src={src}
+        alt={alt}
         draggable={false}
         className="size-full object-cover"
       />
     </span>
+  );
+}
+
+const ROSE_NAMES = { red: "Red Rose", white: "White Rose", green: "Green Rose" } as const;
+
+/**
+ * Picks an allegiance: a crest button per rose, the chosen one ringed in gold.
+ * With `auto`, a first button leaves the choice to the game ("" as the value).
+ */
+export function DotrRosePicker({
+  value,
+  onChange,
+  auto = false,
+  label = "Allegiance",
+}: {
+  value: "" | "red" | "white" | "green";
+  onChange: (rose: "" | "red" | "white" | "green") => void;
+  auto?: boolean;
+  label?: string;
+}) {
+  const choices: ("" | "red" | "white" | "green")[] = auto ? ["", "red", "white", "green"] : ["red", "white", "green"];
+  return (
+    <div role="radiogroup" aria-label={label} className="flex items-center gap-1.5">
+      <span className="mr-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-200/75">{label}</span>
+      {choices.map((rose) => {
+        const on = rose === value;
+        return (
+          <button
+            key={rose || "auto"}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            title={rose ? ROSE_NAMES[rose] : "Pick one for me"}
+            onClick={() => onChange(rose)}
+            className={`grid size-8 place-items-center transition-[filter,box-shadow] pointer-coarse:size-10 ${
+              on ? "ring-2 ring-amber-300 shadow-[0_0_10px_rgba(255,214,102,0.7)]" : "opacity-60 hover:opacity-100"
+            }`}
+          >
+            {rose ? (
+              <DotrRoseCrest rose={rose} className="size-full" />
+            ) : (
+              <span className="grid size-full place-items-center bg-black/70 text-[9px] font-extrabold uppercase text-amber-100 dotr-icon-slot">Auto</span>
+            )}
+          </button>
+        );
+      })}
+    </div>
   );
 }

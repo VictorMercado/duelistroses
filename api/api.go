@@ -124,6 +124,7 @@ type createRoomRequest struct {
 	Mode        string   `json:"mode"`
 	Seats       []string `json:"seats"`     // "human", "bot", "bot:<personality>", "bot:llm" or "bot:llm:<model>"
 	SeatDecks   []string `json:"seatDecks"` // optional deck id per seat (empty = random starter)
+	SeatRoses   []string `json:"seatRoses"` // optional allegiance per computer seat ("red", "white", "green"; empty picks one)
 	Size        int      `json:"size"`
 	MapID       string   `json:"mapId"` // a map id, MapRandom, or MapGenerate (also when empty)
 	TurnSeconds *int     `json:"turnSeconds"`
@@ -161,6 +162,9 @@ func (s *Server) createRoom(w http.ResponseWriter, r *http.Request) {
 	for i, seat := range req.Seats {
 		kind, botKind, _ := strings.Cut(seat, ":")
 		spec := game.SeatSpec{Kind: kind, BotKind: botKind}
+		if i < len(req.SeatRoses) {
+			spec.Rose = req.SeatRoses[i]
+		}
 		if kind == game.KindBot && i < len(req.SeatDecks) && req.SeatDecks[i] != "" {
 			deck, err := s.Hub.Content.BotDeck(req.SeatDecks[i])
 			if err != nil {

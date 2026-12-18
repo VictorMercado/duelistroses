@@ -115,7 +115,249 @@ input, textarea, select, [contenteditable] {
   background: linear-gradient(to bottom, #15312a 10%, #25574b 30%, #327d6c 50%, #25574b 70%, #15312a 90%);
 }
 
-/* Duelists of the Roses high-res HUD surfaces & beveled plaques */
+/* ==========================================================================
+   Duelists of the Roses Faction Theme Engine (Red Rose · White Rose · Green Rose)
+   ========================================================================== */
+
+:root,
+:root[data-rose="red"],
+[data-rose="red"] {
+  /* Red Rose (House of Lancaster): Tudor Crimson + Creamy Ivory + Royal Blue + Forest Emerald */
+  --dotr-hud-bg: linear-gradient(180deg, #420905 0%, #731710 50%, #430905 100%);
+  --dotr-hud-shadow:
+    inset 0 0 0 1.5px rgba(248, 239, 214, 0.36),
+    inset 0 2px 0 rgba(255, 248, 228, 0.24),
+    inset 0 -2px 5px rgba(0, 0, 0, 0.72),
+    0 6px 18px rgba(0, 0, 0, 0.78);
+  --dotr-bevel-bg: linear-gradient(180deg, #65120c 0%, #4f0d08 55%, #3b0704 100%);
+  --dotr-bevel-shadow:
+    inset 1.5px 1.5px 0 rgba(248, 236, 208, 0.55),
+    inset -1.5px -2px 0 rgba(16, 2, 1, 0.94),
+    0 1px 2px rgba(0, 0, 0, 0.65);
+  /* Tasteful Royal Steel-Blue secondary bevel (from left quarter & rim of Red Rose Shield) */
+  --dotr-accent-bevel-bg: linear-gradient(180deg, #1b3f73 0%, #122c54 55%, #0b1c38 100%);
+  --dotr-accent-bevel-shadow:
+    inset 1.5px 1.5px 0 rgba(224, 239, 255, 0.58),
+    inset -1.5px -2px 0 rgba(3, 9, 22, 0.94),
+    0 1px 2px rgba(0, 0, 0, 0.65);
+  /* Tasteful Forest Emerald action bevel (from right quarter & leaves of Red Rose Shield) */
+  --dotr-action-bevel-bg: linear-gradient(180deg, #1b613a 0%, #124428 55%, #0a2917 100%);
+  --dotr-action-border: rgba(246, 236, 205, 0.78);
+  --dotr-cmd-bg: linear-gradient(180deg, #350c08 0%, #1a0503 100%);
+  --dotr-cmd-border: rgba(244, 228, 190, 0.52);
+  --dotr-cmd-text: #fbf4e2;
+  --dotr-terrain-plate-bg: linear-gradient(180deg, #0d1d3a 0%, #060d1c 100%);
+  --dotr-terrain-plate-border: rgba(246, 236, 206, 0.65);
+  --dotr-nameplate-bg: linear-gradient(180deg, #f8f2df 0%, #dfd3b5 100%);
+  --dotr-nameplate-text: #15254a;
+  --dotr-nameplate-shadow: 0 1px 0 rgba(255, 255, 255, 0.85);
+  --dotr-stat-text: #fffbf0;
+  --dotr-stat-shadow:
+    1.5px 1.5px 0 #000,
+    -1px -1px 0 rgba(0, 0, 0, 0.9),
+    1px -1px 0 rgba(0, 0, 0, 0.9),
+    -1px 1px 0 rgba(0, 0, 0, 0.9),
+    0 2px 4px rgba(0, 0, 0, 0.85);
+
+  /* Menu & Lobby */
+  --dotr-menu-bg:
+    radial-gradient(110% 80% at 15% 0%, rgba(28, 72, 132, 0.22) 0%, transparent 55%),
+    radial-gradient(110% 80% at 85% 0%, rgba(24, 102, 58, 0.2) 0%, transparent 55%),
+    linear-gradient(180deg, rgba(44, 9, 7, 0.93) 0%, rgba(64, 13, 10, 0.94) 50%, rgba(30, 6, 5, 0.96) 100%);
+  --dotr-menu-shadow:
+    inset 0 0 0 1.5px rgba(246, 237, 210, 0.3),
+    inset 0 2px 0 rgba(255, 245, 220, 0.22),
+    inset 0 -3px 8px rgba(0, 0, 0, 0.78),
+    0 10px 28px rgba(0, 0, 0, 0.82);
+  --dotr-nav-solid: #2b0705;
+  --dotr-subpanel-bg: linear-gradient(180deg, rgba(24, 6, 5, 0.8) 0%, rgba(15, 4, 3, 0.86) 100%);
+  --dotr-subpanel-border: rgba(238, 222, 182, 0.38);
+  --dotr-subpanel-top-accent: linear-gradient(90deg, #2d6eb8 0%, #f6eed4 50%, #248a4e 100%);
+  --dotr-input-bg: linear-gradient(180deg, #120505 0%, #210807 100%);
+  --dotr-input-border: rgba(232, 210, 162, 0.62);
+  --dotr-input-focus: #f7eed2;
+  --dotr-input-text: #fffaf0;
+  --dotr-input-placeholder: rgba(244, 230, 200, 0.45);
+  --dotr-option-bg: #1c0705;
+  --dotr-plaque-bg: linear-gradient(180deg, #1b3d6e 0%, #11284a 55%, #0a1930 100%);
+  --dotr-plaque-border: rgba(238, 224, 186, 0.72);
+  --dotr-plaque-text: #fbf5e4;
+  --dotr-body-color: #fbf5e6;
+  --dotr-muted-color: rgba(246, 235, 210, 0.7);
+  --dotr-label-color: #f6ecd0;
+  --dotr-divider-color: rgba(244, 228, 190, 0.24);
+  --dotr-rule-bg: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(52, 120, 198, 0.82) 15%,
+    rgba(248, 241, 220, 0.95) 36%,
+    rgba(242, 204, 107, 0.98) 50%,
+    rgba(248, 241, 220, 0.95) 64%,
+    rgba(38, 146, 84, 0.82) 85%,
+    transparent 100%
+  );
+  --dotr-tab-inactive: rgba(250, 242, 222, 0.78);
+  --dotr-tab-hover-bg: rgba(248, 238, 212, 0.12);
+  --dotr-tab-hover-text: #ffffff;
+  --dotr-team-red-color: #fda4af;
+  --dotr-team-blue-color: #bae6fd;
+}
+
+:root[data-rose="white"],
+[data-rose="white"] {
+  /* White Rose (House of York): Royal Sapphire Blue HUD with White accents; Pearl Alabaster menus + Burnished Gold */
+  --dotr-hud-bg: linear-gradient(180deg, #0c2a66 0%, #1a4596 50%, #0d2b68 100%);
+  --dotr-hud-shadow:
+    inset 0 0 0 1.5px rgba(255, 255, 255, 0.7),
+    inset 0 2px 0 rgba(255, 255, 255, 0.35),
+    inset 0 -2px 5px rgba(2, 10, 32, 0.7),
+    0 6px 18px rgba(0, 0, 0, 0.78);
+  --dotr-bevel-bg: linear-gradient(180deg, #123a82 0%, #0c2a62 55%, #071c45 100%);
+  --dotr-bevel-shadow:
+    inset 1.5px 1.5px 0 rgba(255, 255, 255, 0.85),
+    inset -1.5px -2px 0 rgba(2, 8, 26, 0.95),
+    0 1px 3px rgba(0, 0, 0, 0.6);
+  --dotr-accent-bevel-bg: linear-gradient(180deg, #2157b8 0%, #163e8a 55%, #0d285e 100%);
+  --dotr-accent-bevel-shadow:
+    inset 1.5px 1.5px 0 rgba(238, 247, 255, 0.85),
+    inset -1.5px -2px 0 rgba(4, 13, 34, 0.95),
+    0 1px 3px rgba(12, 32, 74, 0.45);
+  --dotr-action-bevel-bg: linear-gradient(180deg, #1d5cc2 0%, #123d87 55%, #0a2557 100%);
+  --dotr-action-border: rgba(215, 174, 72, 0.9);
+  --dotr-cmd-bg: linear-gradient(180deg, #173e87 0%, #0c2352 100%);
+  --dotr-cmd-border: rgba(214, 232, 255, 0.72);
+  --dotr-cmd-text: #f5f9ff;
+  --dotr-terrain-plate-bg: linear-gradient(180deg, #102d69 0%, #08183b 100%);
+  --dotr-terrain-plate-border: rgba(220, 236, 255, 0.75);
+  --dotr-nameplate-bg: linear-gradient(180deg, #f8fbff 0%, #d9e4f5 100%);
+  --dotr-nameplate-text: #0b214f;
+  --dotr-nameplate-shadow: 0 1px 0 rgba(255, 255, 255, 0.9);
+  --dotr-stat-text: #ffffff;
+  --dotr-stat-shadow:
+    1.5px 1.5px 0 #000,
+    -1px -1px 0 rgba(0, 0, 0, 0.9),
+    0 2px 4px rgba(0, 0, 0, 0.85);
+
+  /* Menu & Lobby */
+  --dotr-menu-bg:
+    radial-gradient(120% 90% at 50% 0%, rgba(30, 84, 186, 0.14) 0%, transparent 62%),
+    linear-gradient(180deg, rgba(248, 245, 237, 0.96) 0%, rgba(235, 229, 214, 0.97) 52%, rgba(219, 210, 191, 0.98) 100%);
+  --dotr-menu-shadow:
+    inset 0 0 0 2px rgba(21, 64, 148, 0.56),
+    inset 0 2px 0 rgba(255, 255, 255, 0.95),
+    inset 0 -3px 8px rgba(15, 38, 86, 0.18),
+    0 10px 28px rgba(0, 0, 0, 0.78);
+  --dotr-nav-solid: #ece6d7;
+  --dotr-subpanel-bg: linear-gradient(180deg, rgba(226, 233, 246, 0.82) 0%, rgba(212, 222, 240, 0.9) 100%);
+  --dotr-subpanel-border: rgba(22, 66, 150, 0.45);
+  --dotr-subpanel-top-accent: linear-gradient(90deg, #18479c 0%, #d4a638 50%, #18479c 100%);
+  --dotr-input-bg: linear-gradient(180deg, #0f2a5e 0%, #173d85 100%);
+  --dotr-input-border: rgba(196, 156, 66, 0.82);
+  --dotr-input-focus: #2563eb;
+  --dotr-input-text: #f8fbff;
+  --dotr-input-placeholder: rgba(214, 230, 255, 0.58);
+  --dotr-option-bg: #102a5e;
+  --dotr-plaque-bg: linear-gradient(180deg, #1b499e 0%, #123373 55%, #0b214f 100%);
+  --dotr-plaque-border: rgba(202, 160, 66, 0.85);
+  --dotr-plaque-text: #f8fbff;
+  --dotr-body-color: #0e224d;
+  --dotr-muted-color: #2b4578;
+  --dotr-label-color: #102e6b;
+  --dotr-divider-color: rgba(22, 66, 150, 0.24);
+  --dotr-rule-bg: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(24, 72, 162, 0.78) 20%,
+    rgba(202, 154, 46, 0.95) 50%,
+    rgba(24, 72, 162, 0.78) 80%,
+    transparent 100%
+  );
+  --dotr-tab-inactive: #122d66;
+  --dotr-tab-hover-bg: rgba(24, 72, 162, 0.14);
+  --dotr-tab-hover-text: #091a40;
+  --dotr-team-red-color: #a31224;
+  --dotr-team-blue-color: #123e91;
+}
+
+:root[data-rose="green"],
+[data-rose="green"] {
+  /* Green Rose (Order of the Emerald): Authentic PS2 Viridian Emerald-Teal + Silver-White Bevels + Gold */
+  --dotr-hud-bg: linear-gradient(180deg, #073338 0%, #165b60 50%, #083338 100%);
+  --dotr-hud-shadow:
+    inset 0 0 0 1.5px rgba(212, 238, 240, 0.56),
+    inset 0 2px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -2px 5px rgba(0, 0, 0, 0.74),
+    0 6px 18px rgba(0, 0, 0, 0.78);
+  --dotr-bevel-bg: linear-gradient(180deg, #186066 0%, #10464c 55%, #092e32 100%);
+  --dotr-bevel-shadow:
+    inset 1.5px 1.5px 0 rgba(192, 246, 242, 0.66),
+    inset -1.5px -2px 0 rgba(2, 14, 16, 0.95),
+    0 1px 2px rgba(0, 0, 0, 0.65);
+  --dotr-accent-bevel-bg: linear-gradient(180deg, #16614d 0%, #0e4637 55%, #072c22 100%);
+  --dotr-accent-bevel-shadow:
+    inset 1.5px 1.5px 0 rgba(188, 248, 224, 0.62),
+    inset -1.5px -2px 0 rgba(2, 14, 11, 0.95),
+    0 1px 2px rgba(0, 0, 0, 0.65);
+  --dotr-action-bevel-bg: linear-gradient(180deg, #196b48 0%, #104a31 55%, #082b1c 100%);
+  --dotr-action-border: rgba(214, 245, 232, 0.8);
+  --dotr-cmd-bg: linear-gradient(180deg, #0d3e42 0%, #062124 100%);
+  --dotr-cmd-border: rgba(188, 236, 234, 0.55);
+  --dotr-cmd-text: #ebfffc;
+  --dotr-terrain-plate-bg: linear-gradient(180deg, #070d0e 0%, #020405 100%);
+  --dotr-terrain-plate-border: rgba(212, 236, 238, 0.62);
+  --dotr-nameplate-bg: linear-gradient(180deg, #f6f1df 0%, #d6ccb1 100%);
+  --dotr-nameplate-text: #101818;
+  --dotr-nameplate-shadow: 0 1px 0 rgba(255, 255, 255, 0.85);
+  --dotr-stat-text: #f5fffe;
+  --dotr-stat-shadow:
+    1.5px 1.5px 0 #000,
+    -1px -1px 0 rgba(0, 0, 0, 0.9),
+    1px -1px 0 rgba(0, 0, 0, 0.9),
+    -1px 1px 0 rgba(0, 0, 0, 0.9),
+    0 2px 4px rgba(0, 0, 0, 0.85);
+
+  /* Menu & Lobby */
+  --dotr-menu-bg:
+    radial-gradient(120% 90% at 50% 0%, rgba(28, 148, 118, 0.24) 0%, transparent 65%),
+    linear-gradient(180deg, rgba(7, 44, 48, 0.93) 0%, rgba(16, 74, 78, 0.94) 50%, rgba(5, 32, 36, 0.96) 100%);
+  --dotr-menu-shadow:
+    inset 0 0 0 1.5px rgba(210, 236, 238, 0.44),
+    inset 0 2px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -3px 8px rgba(0, 0, 0, 0.78),
+    0 10px 28px rgba(0, 0, 0, 0.82);
+  --dotr-nav-solid: #072c30;
+  --dotr-subpanel-bg: linear-gradient(180deg, rgba(4, 26, 29, 0.8) 0%, rgba(3, 18, 20, 0.86) 100%);
+  --dotr-subpanel-border: rgba(182, 228, 224, 0.4);
+  --dotr-subpanel-top-accent: linear-gradient(90deg, #1ea368 0%, #d8f3f0 50%, #1b8794 100%);
+  --dotr-input-bg: linear-gradient(180deg, #04191c 0%, #08292d 100%);
+  --dotr-input-border: rgba(176, 224, 218, 0.6);
+  --dotr-input-focus: #7ef0c4;
+  --dotr-input-text: #f0fffc;
+  --dotr-input-placeholder: rgba(190, 232, 226, 0.45);
+  --dotr-option-bg: #062226;
+  --dotr-plaque-bg: linear-gradient(180deg, #175c61 0%, #0e4145 55%, #07282b 100%);
+  --dotr-plaque-border: rgba(196, 236, 232, 0.68);
+  --dotr-plaque-text: #ecfffc;
+  --dotr-body-color: #ecfffc;
+  --dotr-muted-color: rgba(204, 240, 235, 0.72);
+  --dotr-label-color: #d6f7f0;
+  --dotr-divider-color: rgba(184, 232, 226, 0.24);
+  --dotr-rule-bg: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(46, 178, 126, 0.78) 18%,
+    rgba(218, 244, 242, 0.95) 50%,
+    rgba(46, 178, 126, 0.78) 82%,
+    transparent 100%
+  );
+  --dotr-tab-inactive: rgba(220, 248, 244, 0.78);
+  --dotr-tab-hover-bg: rgba(180, 244, 236, 0.12);
+  --dotr-tab-hover-text: #ffffff;
+  --dotr-team-red-color: #fda4af;
+  --dotr-team-blue-color: #bae6fd;
+}
+
+/* Fixed crimson & teal surfaces (for Enemy seat panels and explicit Red/White team cards) */
 .dotr-crimson-surface {
   background: linear-gradient(180deg, #3c0805 0%, #6d150e 52%, #430905 100%);
   box-shadow: inset 0 1px 0 rgba(255, 180, 140, 0.22), inset 0 -2px 4px rgba(0, 0, 0, 0.7), 0 6px 18px rgba(0, 0, 0, 0.75);
@@ -142,6 +384,58 @@ input, textarea, select, [contenteditable] {
     0 1px 2px rgba(0, 0, 0, 0.65);
 }
 
+/* Rose-Themed HUD & Inspector Surfaces (follow user's Red / White / Green Rose allegiance,
+   or an element's own data-rose: a duel's seat panels wear their team's rose) */
+.dotr-theme-surface {
+  background: var(--dotr-hud-bg);
+  box-shadow: var(--dotr-hud-shadow);
+}
+
+.dotr-theme-bevel {
+  background: var(--dotr-bevel-bg);
+  box-shadow: var(--dotr-bevel-shadow);
+}
+
+.dotr-theme-accent-bevel {
+  background: var(--dotr-accent-bevel-bg);
+  box-shadow: var(--dotr-accent-bevel-shadow);
+}
+
+.dotr-theme-action-bevel {
+  background: var(--dotr-action-bevel-bg);
+  border-color: var(--dotr-action-border);
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.35),
+    inset -1px -1.5px 0 rgba(0, 0, 0, 0.85),
+    0 1px 3px rgba(0, 0, 0, 0.75);
+}
+
+.dotr-theme-cmd {
+  background: var(--dotr-cmd-bg);
+  border-color: var(--dotr-cmd-border);
+  color: var(--dotr-cmd-text);
+}
+.dotr-theme-cmd:hover:not(:disabled) {
+  filter: brightness(1.18);
+  border-color: #f6dc8b;
+}
+
+.dotr-terrain-plate {
+  background: var(--dotr-terrain-plate-bg);
+  border-top: 1.5px solid var(--dotr-terrain-plate-border);
+}
+
+.dotr-player-nameplate {
+  background: var(--dotr-nameplate-bg);
+  color: var(--dotr-nameplate-text);
+  text-shadow: var(--dotr-nameplate-shadow);
+}
+
+.dotr-hud-stat-text {
+  color: var(--dotr-stat-text);
+  text-shadow: var(--dotr-stat-shadow);
+}
+
 .dotr-text-shadow {
   text-shadow:
     1.5px 1.5px 0 #000,
@@ -160,6 +454,22 @@ input, textarea, select, [contenteditable] {
   filter: drop-shadow(1.5px 2px 0 #000) drop-shadow(-1px -1px 0 rgba(0, 0, 0, 0.95));
 }
 
+.dotr-theme-heading {
+  font-family: "UtopiaStd", Georgia, "Times New Roman", serif;
+  background: linear-gradient(180deg, #fff9d2 0%, #efd275 42%, #9f751d 68%, #f4dc88 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(1.5px 2px 0 #000) drop-shadow(-1px -1px 0 rgba(0, 0, 0, 0.95));
+}
+:root[data-rose="white"] .dotr-theme-heading {
+  background: linear-gradient(180deg, #1d52b8 0%, #102e70 52%, #08183d 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 1px 0 rgba(255, 255, 255, 0.95));
+}
+
 .dotr-icon-slot {
   background-color: #050505;
   border: 1.5px solid #b8943e;
@@ -171,56 +481,69 @@ input, textarea, select, [contenteditable] {
 
 /* Duelists of the Roses Start Menu & Lobby theme */
 .dotr-menu-surface {
-  background:
-    radial-gradient(120% 90% at 50% 0%, rgba(122, 24, 16, 0.42) 0%, transparent 65%),
-    linear-gradient(180deg, rgba(38, 8, 6, 0.92) 0%, rgba(56, 12, 9, 0.93) 48%, rgba(26, 6, 5, 0.95) 100%);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 214, 150, 0.18),
-    inset 0 -3px 8px rgba(0, 0, 0, 0.78),
-    0 10px 28px rgba(0, 0, 0, 0.82);
+  background: var(--dotr-menu-bg);
+  box-shadow: var(--dotr-menu-shadow);
+  color: var(--dotr-body-color);
+}
+
+.dotr-nav-solid {
+  background-color: var(--dotr-nav-solid) !important;
 }
 
 .dotr-subpanel {
-  background: linear-gradient(180deg, rgba(24, 5, 4, 0.78) 0%, rgba(16, 4, 3, 0.84) 100%);
-  border: 1px solid rgba(196, 156, 72, 0.42);
+  position: relative;
+  background: var(--dotr-subpanel-bg);
+  border: 1px solid var(--dotr-subpanel-border);
   box-shadow:
-    inset 1px 1px 3px rgba(0, 0, 0, 0.85),
+    inset 0 2px 0 rgba(255, 255, 255, 0.08),
+    inset 1px 1px 3px rgba(0, 0, 0, 0.25),
     0 1px 0 rgba(255, 220, 145, 0.12);
+}
+.dotr-subpanel::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 2px;
+  background: var(--dotr-subpanel-top-accent);
+  opacity: 0.72;
+  pointer-events: none;
 }
 
 .dotr-input {
-  background: linear-gradient(180deg, #120403 0%, #210705 100%);
-  border: 1.5px solid rgba(190, 150, 64, 0.65);
+  background: var(--dotr-input-bg);
+  border: 1.5px solid var(--dotr-input-border);
   box-shadow:
-    inset 1.5px 1.5px 3px rgba(0, 0, 0, 0.92),
+    inset 1.5px 1.5px 3px rgba(0, 0, 0, 0.85),
     0 1px 0 rgba(255, 224, 140, 0.18);
-  color: #fff8e7;
+  color: var(--dotr-input-text);
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 .dotr-input::placeholder {
-  color: rgba(238, 214, 175, 0.42);
+  color: var(--dotr-input-placeholder);
 }
 .dotr-input:focus {
-  border-color: #f3d579;
+  border-color: var(--dotr-input-focus);
   box-shadow:
-    inset 1.5px 1.5px 3px rgba(0, 0, 0, 0.92),
+    inset 1.5px 1.5px 3px rgba(0, 0, 0, 0.85),
     0 0 0 1px rgba(243, 213, 121, 0.35),
     0 0 12px rgba(243, 195, 78, 0.25);
 }
 .dotr-input option,
 .dotr-input optgroup {
-  background-color: #1a0605;
+  background-color: var(--dotr-option-bg);
   color: #fff8e7;
 }
 
 .dotr-plaque-btn {
-  background: linear-gradient(180deg, #55110c 0%, #3a0906 55%, #270503 100%);
-  border: 1.5px solid rgba(196, 156, 72, 0.72);
+  background: var(--dotr-plaque-bg);
+  border: 1.5px solid var(--dotr-plaque-border);
   box-shadow:
-    inset 1px 1px 0 rgba(255, 196, 148, 0.28),
-    inset -1px -1.5px 0 rgba(10, 2, 1, 0.92),
-    0 2px 4px rgba(0, 0, 0, 0.7);
-  color: #f9ebc8;
+    inset 1px 1px 0 rgba(255, 255, 255, 0.28),
+    inset -1px -1.5px 0 rgba(4, 8, 18, 0.9),
+    0 2px 4px rgba(0, 0, 0, 0.65);
+  color: var(--dotr-plaque-text);
   text-shadow: 1px 1px 0 #000, 0 1px 3px rgba(0, 0, 0, 0.85);
   transition: filter 120ms ease, border-color 120ms ease, transform 80ms ease;
 }
@@ -231,6 +554,39 @@ input, textarea, select, [contenteditable] {
 .dotr-plaque-btn:active:not(:disabled) {
   transform: translateY(1px);
   filter: brightness(0.95);
+}
+
+.dotr-body-text {
+  color: var(--dotr-body-color);
+}
+.dotr-muted-text {
+  color: var(--dotr-muted-color);
+}
+.dotr-label-text {
+  color: var(--dotr-label-color);
+}
+.dotr-divider {
+  border-color: var(--dotr-divider-color);
+}
+.dotr-team-red {
+  color: var(--dotr-team-red-color);
+}
+.dotr-team-blue {
+  color: var(--dotr-team-blue-color);
+}
+
+.dotr-nav-tab {
+  color: var(--dotr-tab-inactive);
+}
+:root:not([data-rose="white"]) .dotr-nav-tab {
+  text-shadow: 1px 1px 0 #000, 0 1px 3px rgba(0, 0, 0, 0.85);
+}
+:root[data-rose="white"] .dotr-nav-tab {
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+.dotr-nav-tab:hover {
+  background: var(--dotr-tab-hover-bg);
+  color: var(--dotr-tab-hover-text);
 }
 
 .dotr-stone-label {
@@ -254,8 +610,8 @@ input, textarea, select, [contenteditable] {
 }
 
 .dotr-gold-rule {
-  height: 1px;
-  background: linear-gradient(90deg, transparent 0%, rgba(218, 177, 86, 0.7) 20%, rgba(255, 232, 158, 0.95) 50%, rgba(218, 177, 86, 0.7) 80%, transparent 100%);
+  height: 1.5px;
+  background: var(--dotr-rule-bg);
 }
 
 @keyframes dotr-tile-spin {

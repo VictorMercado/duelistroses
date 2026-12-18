@@ -73,7 +73,7 @@ func (g *Game) offerAbsorb() {
 			if !m.FaceDown {
 				label, num = fmt.Sprintf("%s (ATK %d)", m.Def.Name, g.here(m)), cardNum(m.Def.Num)
 			}
-			options = append(options, Choice{Label: fmt.Sprintf("%s at (%d, %d)", label, m.Pos.X, m.Pos.Y), Num: num, cardID: m.ID})
+			options = append(options, fieldChoice(fmt.Sprintf("%s at (%d, %d)", label, m.Pos.X, m.Pos.Y), num, m))
 		}
 		options = append(options, Choice{Label: "Don't absorb", index: -1})
 		g.Pending = &Pending{Seat: c.Owner, Kind: "absorb", Prompt: c.Def.Name + ": choose an enemy monster to absorb", Options: options, source: c}

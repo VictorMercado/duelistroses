@@ -11,7 +11,10 @@ import MergeAccents from "./effects/MergeAccents";
 
 /*
  * Cards played together, merged one at a time in front of the camera. The
- * first card is held on the left and the rest wait on the right. Each one in
+ * first card is held on the left and the rest wait on the right. When the
+ * cards are played onto one of the player's cards on the field, that card is
+ * the first: it rises out of the board into the held place, turning face up
+ * if it lay face down, and the cards from the hand merge into it. Each one in
  * turn slides left to the held card: if they fuse, the two orbit a vertical
  * axis between them (still facing the camera) and become the fusion; if not,
  * the newcomer bonks the held card away and is held in its place; a power-up
@@ -36,6 +39,7 @@ const DIST = 2;
 
 // Timeline, in seconds.
 const INTRO = 0.3;
+const BOARD_INTRO = 0.75; // a card on the field rises to the held place, turning over
 const SLIDE = 0.3;
 const DROP = 0.3; // a card from the board drops in before sliding
 const FLASH = 0.3;
@@ -62,7 +66,7 @@ const reducedMotion = () => typeof window !== "undefined" && window.matchMedia?.
 interface Actor { key: string; num: number; }
 
 /** Where an actor is at some instant. */
-interface Pose { x: number; y: number; z: number; scale: number; rot: number; }
+interface Pose { x: number; y: number; z: number; scale: number; rot: number; /** Turn about the vertical axis: π shows the back. */ flip?: number; }
 
 /** One merge, resolved into who moves where. */
 interface Beat {
@@ -80,7 +84,13 @@ interface Beat {
   queue: string[];
 }
 
-interface Plan { actors: Actor[]; first: string; beats: Beat[]; outroAt: number; total: number; cues: { at: number; sfx: Sfx; volume: number; }[]; }
+interface Plan {
+  actors: Actor[]; first: string; beats: Beat[]; outroAt: number; total: number; cues: { at: number; sfx: Sfx; volume: number; }[];
+  /** How long everything takes to reach its place. */
+  intro: number;
+  /** The held card starts on the field (it rises from the board), and whether it turns over as it comes. */
+  fromField: boolean; turnOver: boolean;
+}
 
 /** Works the steps of a chain out into actors and a timeline. */
 function plan(chain: FusionChain): Plan {
@@ -96,9 +106,16 @@ function plan(chain: FusionChain): Plan {
   const incoming = steps.map((step, i) => (fromBoard[i] ? add(`board${i}`, step.base) : add(`add${i}`, step.add)));
   const waiting = incoming.filter((_, i) => !fromBoard[i]);
 
+  // Played onto one of our cards on the field: the chain starts from it.
+  const fromField = !!steps[0].board;
+  // Turned over only when we know what it is (an opponent sees a mystery card, which stays down).
+  const turnOver = fromField && !!steps[0].faceDown && steps[0].base >= 0;
+  const intro = fromField ? BOARD_INTRO : INTRO;
+  if (turnOver) cues.push({ at: intro * 0.35, sfx: "flip", volume: 0.45 });
+
   const beats: Beat[] = [];
   let held = first;
-  let t = INTRO;
+  let t = intro;
   let used = 0; // waiting cards already slid in
   steps.forEach((step, i) => {
     const right = incoming[i];
@@ -131,13 +148,13 @@ function plan(chain: FusionChain): Plan {
     t += length;
   });
   if (chain.mine) cues.push({ at: t + OUTRO, sfx: "cardIn", volume: 0.5 });
-  return { actors, first, beats, outroAt: t, total: t + OUTRO, cues };
+  return { actors, first, beats, outroAt: t, total: t + OUTRO, cues, intro, fromField, turnOver };
 }
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const at = (x: number, y = 0, z = 0, scale = 1, rot = 0): Pose => ({ x, y, z, scale, rot });
 const queueSlot = (index: number) => at(NEXT_X + index * QUEUE_DX, 0, index * QUEUE_DZ);
-const mix = (a: Pose, b: Pose, t: number): Pose => ({ x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t), z: lerp(a.z, b.z, t), scale: lerp(a.scale, b.scale, t), rot: lerp(a.rot, b.rot, t) });
+const mix = (a: Pose, b: Pose, t: number): Pose => ({ x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t), z: lerp(a.z, b.z, t), scale: lerp(a.scale, b.scale, t), rot: lerp(a.rot, b.rot, t), flip: lerp(a.flip ?? 0, b.flip ?? 0, t) });
 
 /** Glow effects at some instant: a flash where a fusion forms, a halo where a power-up goes in. */
 interface Glow { flash: number; flashX: number; halo: number; haloX: number; }
@@ -148,12 +165,24 @@ function poses(p: Plan, t: number): { shown: Map<string, Pose>; glow: Glow; dim:
   const glow: Glow = { flash: 0, flashX: 0, halo: 0, haloX: 0 };
   const dim = clamp01(t / INTRO) * (1 - clamp01((t - p.outroAt) / OUTRO));
 
-  if (t < INTRO) {
-    // Everything comes up from the hand to its place.
-    const k = easeOut(t / INTRO);
+  if (t < p.intro) {
+    // Everything comes up from the hand to its place...
     const from = at(HAND.x, HAND.y, 0, 0.5);
-    shown.set(p.first, mix(from, at(HELD_X), k));
-    p.beats[0].queue.forEach((key, i) => shown.set(key, mix(from, queueSlot(i), easeOut((t - i * 0.04) / INTRO))));
+    if (p.fromField) {
+      // ...but a card from the field rises out of the board, turning over on the way.
+      const k = easeOut(t / p.intro);
+      const lift = Math.sin(Math.PI * clamp01(t / p.intro)) * 0.25;
+      const pose = mix(at(HELD_X, ABOVE.y, 0, 0.8), at(HELD_X), k);
+      shown.set(p.first, { ...pose, z: pose.z + lift, scale: pose.scale + lift * 0.4, flip: p.turnOver ? Math.PI * (1 - easeInOut(t / p.intro)) : 0 });
+    } else {
+      shown.set(p.first, mix(from, at(HELD_X), easeOut(t / p.intro)));
+    }
+    // The hand's cards follow the field card once it is nearly in place.
+    const delay = p.fromField ? p.intro - INTRO : 0;
+    p.beats[0].queue.forEach((key, i) => {
+      const k = (t - delay - i * 0.04) / INTRO;
+      if (k > 0) shown.set(key, mix(from, queueSlot(i), easeOut(k)));
+    });
     return { shown, glow, dim };
   }
 
@@ -314,7 +343,7 @@ function Sequence({ chain }: { chain: FusionChain; }) {
       if (!pose) continue;
       group.position.set(pose.x, pose.y, pose.z);
       group.scale.setScalar(pose.scale);
-      group.rotation.set(0, 0, pose.rot);
+      group.rotation.set(0, pose.flip ?? 0, pose.rot);
     }
     if (dim.current) (dim.current.material as MeshBasicMaterial).opacity = 0.55 * frame.dim;
     if (flash.current) {

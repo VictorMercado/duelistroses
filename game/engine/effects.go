@@ -95,10 +95,7 @@ func (g *Game) controlOptions(seat int) []Choice {
 		if !c.FaceDown {
 			label, num = c.Def.Name, cardNum(c.Def.Num)
 		}
-		out = append(out, Choice{
-			Label: fmt.Sprintf("%s at (%d, %d)", label, c.Pos.X, c.Pos.Y),
-			Num:   num, cardID: c.ID,
-		})
+		out = append(out, fieldChoice(fmt.Sprintf("%s at (%d, %d)", label, c.Pos.X, c.Pos.Y), num, c))
 	}
 	return out
 }
